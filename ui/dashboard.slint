@@ -1,0 +1,1947 @@
+import { ScrollView, Slider } from "std-widgets.slint";
+
+export struct FcastRow { day: string, cond: string, range: string }
+export struct DayRow { label: string, num: string, today: bool }
+export struct DevRow { idx: int, name: string, st: string, on: bool, kind: string, min: float, max: float, val: float, x: float, y: float, icon: string, l1: string, l2: string, l3: string }
+export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, online: bool, hot: bool }
+export struct ActRow { idx: int, label: string, sub: string, act: bool, kind: string }
+export struct CamRow { idx: int, name: string, img: image }
+
+// ---------- 基础视觉组件 ----------
+component Panel inherits Rectangle {
+    in property <color> fill: #ffffff0d;
+    background: root.fill;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: #ffffff16;
+    clip: true;
+}
+
+component SoftButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked();
+    height: 44px;
+    border-radius: 12px;
+    background: root.primary ? #6dd6ff : #ffffff0f;
+    border-width: 1px;
+    border-color: root.primary ? #9fe7ff66 : #ffffff18;
+    Text {
+        text: root.label;
+        font-size: 15px;
+        font-weight: root.primary ? 700 : 500;
+        color: root.primary ? #061521 : #e5edfa;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 64px;
+    height: 66px;
+    border-radius: 18px;
+    background: root.active ? #6dd6ff22 : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: #6dd6ff4d;
+
+    VerticalLayout {
+        padding-top: 7px;
+        spacing: 2px;
+        alignment: center;
+        Text {
+            text: root.glyph;
+            font-size: 22px;
+            color: root.active ? #8ee4ff : #8b98b2;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 400;
+            color: root.active ? #b7edff : #7c8aa4;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component SideNav inherits Rectangle {
+    in property <int> current: 0;
+    in property <bool> info_enabled: true;
+    in property <bool> devices_enabled: true;
+    in property <bool> resources_enabled: true;
+    in property <bool> life_enabled: true;
+    in property <bool> monitor_enabled: true;
+    callback go(int);
+
+    width: 92px;
+    background: #ffffff08;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: 100%;
+        background: #ffffff14;
+    }
+    VerticalLayout {
+        padding: 14px;
+        padding-top: 18px;
+        padding-bottom: 16px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 26px;
+                background: @linear-gradient(135deg, #ffd27d 0%, #ff9a70 52%, #79dcff 100%);
+                Text {
+                    text: "◐";
+                    font-size: 29px;
+                    color: #07121f;
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: "昼夕";
+            font-size: 13px;
+            font-weight: 600;
+            color: #a9b8d2;
+            horizontal-alignment: center;
+        }
+        Rectangle {
+            height: 1px;
+            background: #ffffff14;
+        }
+        if root.info_enabled: NavItem {
+            glyph: "◷";
+            label: "信息";
+            active: root.current == 0;
+            clicked => { root.go(0); }
+        }
+        if root.devices_enabled: NavItem {
+            glyph: "⌂";
+            label: "设备";
+            active: root.current == 1;
+            clicked => { root.go(1); }
+        }
+        if root.resources_enabled: NavItem {
+            glyph: "▤";
+            label: "资源";
+            active: root.current == 2;
+            clicked => { root.go(2); }
+        }
+        if root.life_enabled: NavItem {
+            glyph: "☼";
+            label: "生活";
+            active: root.current == 3;
+            clicked => { root.go(3); }
+        }
+        if root.monitor_enabled: NavItem {
+            glyph: "◉";
+            label: "监控";
+            active: root.current == 4;
+            clicked => { root.go(4); }
+        }
+    }
+}
+
+component PageHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> status_text;
+    in property <bool> status_bad: false;
+    in property <string> count_text: "";
+    in property <bool> show_count: false;
+
+    height: 54px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                font-size: 28px;
+                font-weight: 700;
+                color: #f3f6fc;
+                overflow: elide;
+            }
+            Text {
+                text: root.subtitle;
+                font-size: 13px;
+                color: #8592aa;
+                overflow: elide;
+            }
+        }
+        if root.show_count: Rectangle {
+            width: 96px;
+            height: 34px;
+            border-radius: 17px;
+            background: #ffffff0b;
+            border-width: 1px;
+            border-color: #ffffff14;
+            Text {
+                text: root.count_text;
+                font-size: 14px;
+                color: #b8c6dd;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            width: 210px;
+            height: 34px;
+            border-radius: 17px;
+            background: root.status_bad ? #ff7b8518 : #ffffff0a;
+            border-width: 1px;
+            border-color: root.status_bad ? #ff7b8540 : #ffffff14;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 7px;
+                Text {
+                    text: "●";
+                    font-size: 10px;
+                    color: root.status_bad ? #ff7b85 : #5ee6b1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.status_text == "" ? "连接中…" : root.status_text;
+                    font-size: 13px;
+                    color: root.status_bad ? #ffb3b9 : #a9b8d2;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+component QuickTile inherits Rectangle {
+    in property <string> label;
+    in property <string> sub;
+    in property <string> glyph;
+    callback clicked();
+
+    height: 86px;
+    border-radius: 15px;
+    background: #ffffff09;
+    border-width: 1px;
+    border-color: #ffffff12;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: #6dd6ff1c;
+            Text {
+                text: root.glyph;
+                font-size: 18px;
+                color: #8ee4ff;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                font-size: 17px;
+                font-weight: 600;
+                color: #edf3fd;
+                overflow: elide;
+            }
+            Text {
+                text: root.sub;
+                font-size: 12px;
+                color: #8090aa;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: "›";
+            font-size: 24px;
+            color: #60708d;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component CamCard inherits Rectangle {
+    in property <int> idx;
+    in property <string> cam_name;
+    in property <image> cam_img;
+    in property <length> img_height: 300px;
+    callback opened(int);
+
+    height: root.img_height + 52px;
+    border-radius: 18px;
+    background: #ffffff0b;
+    border-width: 1px;
+    border-color: #ffffff16;
+    clip: true;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 6px;
+        Rectangle {
+            height: root.img_height;
+            border-radius: 12px;
+            background: #030812;
+            clip: true;
+            Image {
+                source: root.cam_img;
+                width: 100%;
+                height: 100%;
+                image-fit: contain;
+            }
+        }
+        HorizontalLayout {
+            height: 24px;
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 7px;
+            Text {
+                text: "●";
+                font-size: 9px;
+                color: #5ee6b1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.cam_name;
+                font-size: 17px;
+                font-weight: 600;
+                color: #e7eef9;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: "查看大图";
+                font-size: 13px;
+                color: #7bdcff;
+                vertical-alignment: center;
+            }
+        }
+    }
+    TouchArea { clicked => { root.opened(root.idx); } }
+}
+
+
+// ---------- 设备页方块卡片 ----------
+component PowerPill inherits Rectangle {
+    in property <bool> on;
+    callback clicked();
+    width: 64px;
+    height: 38px;
+    border-radius: 19px;
+    background: root.on ? #6dd6ff : #ffffff14;
+    border-width: 1px;
+    border-color: root.on ? #a8e9ff66 : #ffffff20;
+    Text {
+        text: root.on ? "开" : "关";
+        font-size: 15px;
+        font-weight: 600;
+        color: root.on ? #061521 : #c8d4e8;
+        width: 100%;
+        height: 100%;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component TileHeader inherits Rectangle {
+    in property <string> tname;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        spacing: 8px;
+        alignment: start;
+        Rectangle {
+            width: 3px;
+            height: 16px;
+            border-radius: 2px;
+            background: #6dd6ff;
+        }
+        Text {
+            text: root.tname;
+            font-size: 18px;
+            font-weight: 700;
+            color: #b9eaff;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component TileLight inherits Rectangle {
+    in property <string> tname;
+    in property <float> value;
+    in property <bool> on;
+    in property <int> idx;
+    callback act(int);
+    callback set_level(int, float);
+    width: 100%;
+    height: 100%;
+    background: root.on ? #ffffff11 : #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.on ? #6dd6ff3d : #ffffff14;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "☼"; font-size: 22px; color: root.on ? #ffd479 : #7e8da7; vertical-alignment: center; }
+            Text { text: root.tname; font-size: 18px; font-weight: 600; color: #e8effb; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+            PowerPill { on: root.on; clicked => { root.act(root.idx); } }
+        }
+        Text {
+            text: root.on ? Math.round(root.value) + "%" : "关";
+            font-size: 44px;
+            font-weight: 700;
+            color: root.on ? #8ee4ff : #7e8da7;
+            horizontal-alignment: left;
+        }
+        Slider { minimum: 0; maximum: 100; value: root.value; changed(v) => { root.set_level(root.idx, v); } }
+        Text { text: root.on ? "亮度" : "轻触开启"; font-size: 13px; color: #7888a3; }
+    }
+}
+
+component TileClimate inherits Rectangle {
+    in property <string> tname;
+    in property <string> cur;
+    in property <float> value;
+    in property <bool> on;
+    in property <int> idx;
+    callback act(int);
+    callback set_level(int, float);
+    width: 100%;
+    height: 100%;
+    background: root.on ? #ffffff11 : #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.on ? #6dd6ff3d : #ffffff14;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "◉"; font-size: 20px; color: root.on ? #8ee4ff : #7e8da7; vertical-alignment: center; }
+            Text { text: root.tname; font-size: 18px; font-weight: 600; color: #e8effb; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+            PowerPill { on: root.on; clicked => { root.act(root.idx); } }
+        }
+        Text { text: root.cur; font-size: 34px; font-weight: 700; color: #dfe9f8; horizontal-alignment: left; overflow: elide; }
+        Slider { minimum: 16; maximum: 30; value: root.value; changed(v) => { root.set_level(root.idx, v); } }
+        Text { text: "设定 " + Math.round(root.value) + "°C"; font-size: 15px; color: #93a5c4; }
+    }
+}
+
+component TileSwitch inherits Rectangle {
+    in property <string> tname;
+    in property <string> icon;
+    in property <string> sub;
+    in property <bool> on;
+    in property <int> idx;
+    callback act(int);
+    width: 100%;
+    height: 100%;
+    background: root.on ? #ffffff11 : #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.on ? #6dd6ff3d : #ffffff14;
+    TouchArea { clicked => { root.act(root.idx); } }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        Rectangle {
+            width: 46px;
+            height: 46px;
+            border-radius: 23px;
+            background: root.on ? #6dd6ff26 : #ffffff0c;
+            Text {
+                text: root.icon;
+                font-size: 24px;
+                color: root.on ? #8ee4ff : #7e8da7;
+                width: 100%;
+                height: 100%;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text { text: root.tname; font-size: 18px; font-weight: 600; color: #e8effb; overflow: elide; wrap: word-wrap; }
+        Text { text: root.sub != "" ? root.sub : (root.on ? "已开启" : "已关闭"); font-size: 15px; color: root.on ? #8ee4ff : #7e8da7; wrap: word-wrap; }
+    }
+}
+
+component TileSensor inherits Rectangle {
+    in property <string> tname;
+    in property <string> icon;
+    in property <string> value_txt;
+    in property <string> sub;
+    width: 100%;
+    height: 100%;
+    background: #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: #ffffff14;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: root.icon; font-size: 20px; color: #93a5c4; vertical-alignment: center; }
+            Text { text: root.tname; font-size: 16px; color: #c7d3e6; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+        }
+        Text { text: root.value_txt; font-size: 36px; font-weight: 700; color: #e8f1ff; horizontal-alignment: left; overflow: elide; }
+        Text { text: root.sub; font-size: 13px; color: #7888a3; }
+    }
+}
+
+component TileThermo inherits Rectangle {
+    in property <string> tname;
+    in property <string> value_txt;
+    in property <float> value;
+    in property <string> sub;
+    width: 100%;
+    height: 100%;
+    background: #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: #ffffff14;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            height: 190px;
+            Rectangle { x: 14px; y: 0px; width: 12px; height: 150px; border-radius: 6px; background: #ffffff1a; }
+            Rectangle {
+                x: 16px;
+                width: 8px;
+                height: Math.min(1.0, Math.max(0.0, root.value / 40.0)) * 150px;
+                y: 150px - Math.min(1.0, Math.max(0.0, root.value / 40.0)) * 150px;
+                border-radius: 4px;
+                background: #ffab73;
+            }
+            Rectangle { x: 5px; y: 136px; width: 30px; height: 30px; border-radius: 15px; background: #ffffff1a; }
+            Rectangle { x: 8px; y: 139px; width: 24px; height: 24px; border-radius: 12px; background: #ffab73; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            Text { text: root.tname; font-size: 17px; color: #dfe8f7; overflow: elide; wrap: word-wrap; }
+            Text { text: root.value_txt; font-size: 42px; font-weight: 700; color: #ffd479; }
+            Text { text: root.sub; font-size: 14px; color: #93a5c4; }
+            Text { text: "温度"; font-size: 12px; color: #6f7f9b; }
+        }
+    }
+}
+
+component TilePurifier inherits Rectangle {
+    in property <string> tname;
+    in property <string> mode_txt;
+    in property <string> p1;
+    in property <string> p2;
+    in property <string> p3;
+    in property <bool> on;
+    in property <int> idx;
+    callback act(int);
+    width: 100%;
+    height: 100%;
+    background: root.on ? #ffffff11 : #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.on ? #6dd6ff3d : #ffffff14;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "⚙"; font-size: 20px; color: root.on ? #8ee4ff : #7e8da7; vertical-alignment: center; }
+            Text { text: root.tname; font-size: 17px; font-weight: 600; color: #e8effb; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+            PowerPill { on: root.on; clicked => { root.act(root.idx); } }
+        }
+        Text { text: root.mode_txt; font-size: 18px; color: #8ee4ff; overflow: elide; }
+        Text { text: root.p1; font-size: 16px; color: #dfe8f7; overflow: elide; }
+        Text { text: root.p2; font-size: 16px; color: #dfe8f7; overflow: elide; }
+        Text { text: root.p3; font-size: 16px; color: #dfe8f7; overflow: elide; }
+    }
+}
+
+component TileMedia inherits Rectangle {
+    in property <string> tname;
+    in property <string> state_txt;
+    in property <string> title_txt;
+    in property <string> artist_txt;
+    in property <string> vol_txt;
+    in property <bool> on;
+    in property <int> idx;
+    callback media(int, int);
+    width: 100%;
+    height: 100%;
+    background: #ffffff08;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: root.on ? #6dd6ff3d : #ffffff14;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "♪"; font-size: 20px; color: root.on ? #8ee4ff : #7e8da7; vertical-alignment: center; }
+            Text { text: root.tname; font-size: 17px; font-weight: 600; color: #e8effb; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+        }
+        Text { text: root.state_txt + " · " + root.title_txt; font-size: 16px; color: #dfe8f7; overflow: elide; }
+        Text { text: root.artist_txt; font-size: 14px; color: #93a5c4; overflow: elide; }
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                height: 46px;
+                horizontal-stretch: 1;
+                border-radius: 12px;
+                background: #ffffff10;
+                border-width: 1px;
+                border-color: #ffffff1a;
+                Text { text: "‹"; font-size: 28px; color: #e8effb; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.media(root.idx, 0); } }
+            }
+            Rectangle {
+                height: 46px;
+                horizontal-stretch: 1.2;
+                border-radius: 12px;
+                background: root.on ? #6dd6ff : #ffffff14;
+                border-width: 1px;
+                border-color: root.on ? #a8e9ff66 : #ffffff20;
+                Text { text: root.on ? "暂停" : "播放"; font-size: 15px; font-weight: 600; color: root.on ? #061521 : #c8d4e8; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.media(root.idx, 1); } }
+            }
+            Rectangle {
+                height: 46px;
+                horizontal-stretch: 1;
+                border-radius: 12px;
+                background: #ffffff10;
+                border-width: 1px;
+                border-color: #ffffff1a;
+                Text { text: "›"; font-size: 28px; color: #e8effb; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.media(root.idx, 2); } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                height: 42px;
+                horizontal-stretch: 1;
+                border-radius: 12px;
+                background: #ffffff10;
+                border-width: 1px;
+                border-color: #ffffff1a;
+                Text { text: "音量 −"; font-size: 14px; color: #e8effb; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.media(root.idx, 3); } }
+            }
+            Text { text: root.vol_txt; font-size: 13px; color: #93a5c4; vertical-alignment: center; }
+            Rectangle {
+                height: 42px;
+                horizontal-stretch: 1;
+                border-radius: 12px;
+                background: #ffffff10;
+                border-width: 1px;
+                border-color: #ffffff1a;
+                Text { text: "音量 +"; font-size: 14px; color: #e8effb; width: 100%; height: 100%; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.media(root.idx, 4); } }
+            }
+        }
+    }
+}
+
+export component Dashboard inherits Window {
+    in property <string> hhmm: "00:00";
+    in property <string> ss: "00";
+    in property <string> date_text: "";
+    in property <string> temp: "--";
+    in property <string> cond: "--";
+    in property <string> m1: "";
+    in property <string> m2: "";
+    in property <string> aqi: "";
+    in property <string> hourly_text: "";
+    in property <string> indoor_text: "";
+    in property <string> today_text: "";
+    in property <string> lunar_text: "";
+    in property <[FcastRow]> fcast;
+    in property <[DayRow]> week;
+    in property <[DevRow]> devs;
+    in property <[ResRow]> resources;
+    in property <[ActRow]> acts;
+    in property <[CamRow]> cams;
+    in property <int> page: 0;
+    in property <bool> page_info_enabled: true;
+    in property <bool> page_devices_enabled: true;
+    in property <bool> page_resources_enabled: true;
+    in property <bool> page_life_enabled: true;
+    in property <bool> page_monitor_enabled: true;
+    in property <string> dev_count_text: "共 0 个";
+    in property <float> dev_page_height: 0.0;
+    in property <bool> alarm_on: false;
+    in property <string> alarm_text: "";
+    in property <string> status_text: "";
+    in property <bool> status_bad: false;
+    in property <color> bg_color: #0b1020;
+    in property <image> focus_img;
+    in property <string> focus_name: "";
+    in property <bool> focus_on: false;
+    in property <string> notes_text: "";
+    in property <string> countdown_text: "";
+    in property <bool> timer_running: false;
+
+    callback open_devices();
+    callback open_resources();
+    callback open_life();
+    callback open_monitor();
+    callback back_info();
+    callback act(int);
+    callback act2(int);
+    callback media_ctl(int, int);
+    callback dev_media(int, int);
+    callback todo_toggle(int);
+    callback set_level(int, float);
+    callback focus_cam(int);
+    callback close_cam();
+    callback timer_add(int);
+    callback timer_toggle();
+
+    background: root.bg_color;
+    title: "昼夕 Solune";
+    default-font-family: "Noto Sans CJK SC";
+
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        spacing: 0;
+
+        SideNav {
+            current: root.page;
+            info_enabled: root.page_info_enabled;
+            devices_enabled: root.page_devices_enabled;
+            resources_enabled: root.page_resources_enabled;
+            life_enabled: root.page_life_enabled;
+            monitor_enabled: root.page_monitor_enabled;
+            go(p) => {
+                if p == 0 { root.back_info(); }
+                if p == 1 { root.open_devices(); }
+                if p == 2 { root.open_resources(); }
+                if p == 3 { root.open_life(); }
+                if p == 4 { root.open_monitor(); }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+
+            // 轻微的层次光感，不改变底层昼夜背景
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: @linear-gradient(135deg, #ffffff0a 0%, #ffffff00 38%, #00000020 100%);
+            }
+
+            // ================= 信息页 =================
+            if root.page == 0 && root.page_info_enabled: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 14px;
+
+                    // 告警横幅移至全局浮层（所有页可见）；此处保留等高占位维持信息页布局
+                    if root.alarm_on: Rectangle {
+                        height: 56px;
+                        background: transparent;
+                    }
+
+                    PageHeader {
+                        title: "信息总览";
+                        subtitle: "一家人的日常，都在这里";
+                        status_text: root.status_text;
+                        status_bad: root.status_bad;
+                    }
+
+                    HorizontalLayout {
+                        height: 266px;
+                        spacing: 16px;
+
+                        // 时钟主卡
+                        Rectangle {
+                            horizontal-stretch: 1.3;
+                            border-radius: 20px;
+                            clip: true;
+                            background: @linear-gradient(130deg, #263b63 0%, #17243f 52%, #111a2e 100%);
+                            border-width: 1px;
+                            border-color: #9edfff30;
+
+                            Rectangle {
+                                x: parent.width - 118px;
+                                y: -78px;
+                                width: 230px;
+                                height: 230px;
+                                border-radius: 115px;
+                                background: #6dd6ff12;
+                            }
+                            Rectangle {
+                                x: parent.width - 58px;
+                                y: 42px;
+                                width: 92px;
+                                height: 92px;
+                                border-radius: 46px;
+                                background: #ffc66d0d;
+                            }
+
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 2px;
+                                Text {
+                                    text: "现 在";
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: #9fb6d9;
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.hhmm;
+                                        font-size: 84px;
+                                        font-weight: 700;
+                                        color: #f5f8ff;
+                                    }
+                                    Text {
+                                        text: root.ss;
+                                        font-size: 26px;
+                                        font-weight: 700;
+                                        color: #7bdcff;
+                                        vertical-alignment: bottom;
+                                        height: 84px;
+                                    }
+                                }
+                                Text {
+                                    text: root.date_text;
+                                    font-size: 21px;
+                                    color: #c2d0e7;
+                                }
+                                Text {
+                                    text: root.lunar_text;
+                                    font-size: 17px;
+                                    color: #8edfff;
+                                }
+                                Text {
+                                    text: root.today_text;
+                                    font-size: 15px;
+                                    color: #91a2bf;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        // 天气卡
+                        Panel {
+                            horizontal-stretch: 1;
+                            fill: #ffffff0c;
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "天气";
+                                        font-size: 13px;
+                                        color: #97a8c4;
+                                    }
+                                    Text {
+                                        text: root.cond;
+                                        font-size: 18px;
+                                        font-weight: 600;
+                                        color: #dce9fb;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: root.aqi;
+                                        font-size: 12px;
+                                        color: #7bdcff;
+                                        horizontal-stretch: 1;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    Text {
+                                        text: root.temp;
+                                        font-size: 68px;
+                                        font-weight: 700;
+                                        color: #f4f8ff;
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 4px;
+                                        Text {
+                                            text: root.m1;
+                                            font-size: 14px;
+                                            color: #93a4c0;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: root.m2;
+                                            font-size: 14px;
+                                            color: #93a4c0;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: root.indoor_text;
+                                    font-size: 14px;
+                                    color: #72e3b6;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.hourly_text;
+                                    font-size: 13px;
+                                    color: #9eb0cc;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 16px;
+
+                        // 未来几天的天气
+                        Panel {
+                            horizontal-stretch: 1.18;
+                            fill: #ffffff0a;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 8px;
+                                Text {
+                                    text: "未来几天";
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                    color: #dce6f6;
+                                    vertical-stretch: 0;
+                                }
+                                VerticalLayout {
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    spacing: 6px;
+                                    for r in root.fcast: Rectangle {
+                                        height: 36px;
+                                        border-radius: 11px;
+                                        background: #ffffff07;
+                                        HorizontalLayout {
+                                            padding-left: 11px;
+                                            padding-right: 11px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: r.day;
+                                                font-size: 16px;
+                                                color: #8fa0bc;
+                                                min-width: 58px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: r.cond;
+                                                font-size: 16px;
+                                                color: #e6eefb;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: r.range;
+                                                font-size: 16px;
+                                                font-weight: 600;
+                                                color: #ffc66d;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                    if root.fcast.length == 0: Text {
+                                        text: "暂无天气预报";
+                                        font-size: 15px;
+                                        color: #62718c;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // 本周
+                        Panel {
+                            horizontal-stretch: 0.82;
+                            fill: #ffffff0a;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 8px;
+                                Text {
+                                    text: "本周";
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                    color: #dce6f6;
+                                    vertical-stretch: 0;
+                                }
+                                VerticalLayout {
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    spacing: 3px;
+                                    for d in root.week: Rectangle {
+                                        height: 27px;
+                                        border-radius: 8px;
+                                        background: d.today ? #6dd6ff1f : transparent;
+                                        border-width: d.today ? 1px : 0px;
+                                        border-color: #6dd6ff45;
+                                        HorizontalLayout {
+                                            padding-left: 9px;
+                                            padding-right: 9px;
+                                            Text {
+                                                text: d.label;
+                                                font-size: 15px;
+                                                color: d.today ? #a9e9ff : #c7d3e6;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: d.num;
+                                                font-size: 14px;
+                                                color: d.today ? #8edfff : #75849f;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 快捷入口
+                        Panel {
+                            horizontal-stretch: 1;
+                            fill: #ffffff0a;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                Text {
+                                    text: "快捷入口";
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                    color: #dce6f6;
+                                    vertical-stretch: 0;
+                                }
+                                VerticalLayout {
+                                    vertical-stretch: 1;
+                                    alignment: center;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        QuickTile {
+                                            horizontal-stretch: 1;
+                                            label: "设备";
+                                            sub: "灯光 · 空调";
+                                            glyph: "⌂";
+                                            clicked => { root.open_devices(); }
+                                        }
+                                        QuickTile {
+                                            horizontal-stretch: 1;
+                                            label: "资源";
+                                            sub: "主机状态";
+                                            glyph: "▤";
+                                            clicked => { root.open_resources(); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        QuickTile {
+                                            horizontal-stretch: 1;
+                                            label: "生活";
+                                            sub: "场景 · 待办";
+                                            glyph: "☼";
+                                            clicked => { root.open_life(); }
+                                        }
+                                        QuickTile {
+                                            horizontal-stretch: 1;
+                                            label: "监控";
+                                            sub: "门前画面";
+                                            glyph: "◉";
+                                            clicked => { root.open_monitor(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ================= 设备页 =================
+            if root.page == 1 && root.page_devices_enabled: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 14px;
+
+                    PageHeader {
+                        title: "设备控制";
+                        subtitle: "方块卡片 · 轻触开关 · 滑动调节";
+                        status_text: root.status_text;
+                        status_bad: root.status_bad;
+                        count_text: root.dev_count_text;
+                        show_count: true;
+                    }
+
+                    if root.devs.length == 0: Rectangle {
+                        width: 100%;
+                        vertical-stretch: 1;
+                        background: transparent;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 82px;
+                                    height: 82px;
+                                    border-radius: 41px;
+                                    background: #ffffff0b;
+                                    Text {
+                                        text: "⌂";
+                                        font-size: 34px;
+                                        color: #6d84a8;
+                                        width: 100%;
+                                        height: 100%;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "还没有可控制的设备";
+                                font-size: 21px;
+                                font-weight: 600;
+                                color: #c7d3e6;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "在 Home Assistant 添加设备后，这里会自动按房间出现";
+                                font-size: 14px;
+                                color: #72829d;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.devs.length > 0: ScrollView {
+                        vertical-stretch: 1;
+                        mouse-drag-pan-enabled: true;
+                        content-height: root.dev_page_height * 1px;
+                        Rectangle {
+                            x: 0;
+                            y: 0;
+                            width: 100%;
+                            height: root.dev_page_height * 1px;
+
+                            for d in root.devs: Rectangle {
+                                x: d.x * 1px;
+                                y: d.y * 1px;
+                                width: d.kind == "h" ? parent.width : 290px;
+                                height: d.kind == "h" ? 34px : 290px;
+
+                                if d.kind == "h": TileHeader {
+                                    tname: d.name;
+                                }
+
+                                if d.kind == "l": TileLight {
+                                    tname: d.name;
+                                    value: d.val;
+                                    on: d.on;
+                                    idx: d.idx;
+                                    act(i) => { root.act(i); }
+                                    set_level(i, v) => { root.set_level(i, v); }
+                                }
+
+                                if d.kind == "c": TileClimate {
+                                    tname: d.name;
+                                    cur: d.l1;
+                                    value: d.val;
+                                    on: d.on;
+                                    idx: d.idx;
+                                    act(i) => { root.act(i); }
+                                    set_level(i, v) => { root.set_level(i, v); }
+                                }
+
+                                if d.kind == "t": TileSwitch {
+                                    tname: d.name;
+                                    icon: d.icon;
+                                    sub: d.l1;
+                                    on: d.on;
+                                    idx: d.idx;
+                                    act(i) => { root.act(i); }
+                                }
+
+                                if d.kind == "th": TileThermo {
+                                    tname: d.name;
+                                    value_txt: d.st;
+                                    value: d.val;
+                                    sub: d.l1;
+                                }
+
+                                if d.kind == "hu": TileSensor {
+                                    tname: d.name;
+                                    icon: "◌";
+                                    value_txt: d.st;
+                                    sub: "湿度";
+                                }
+
+                                if d.kind == "s": TileSensor {
+                                    tname: d.name;
+                                    icon: d.icon;
+                                    value_txt: d.st;
+                                    sub: "传感器";
+                                }
+
+                                if d.kind == "ap": TilePurifier {
+                                    tname: d.name;
+                                    mode_txt: d.st;
+                                    p1: d.l1;
+                                    p2: d.l2;
+                                    p3: d.l3;
+                                    on: d.on;
+                                    idx: d.idx;
+                                    act(i) => { root.act(i); }
+                                }
+
+                                if d.kind == "mp": TileMedia {
+                                    tname: d.name;
+                                    state_txt: d.st;
+                                    title_txt: d.l1;
+                                    artist_txt: d.l2;
+                                    vol_txt: d.l3;
+                                    on: d.on;
+                                    idx: d.idx;
+                                    media(i, act) => { root.dev_media(i, act); }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "设备均由 Home Assistant 自动同步 · 开关和滑条操作即时下发";
+                        font-size: 13px;
+                        color: #5f6e8a;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ================= 资源页 =================
+            if root.page == 2 && root.page_resources_enabled: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 14px;
+
+                    PageHeader {
+                        title: "资源监控";
+                        subtitle: "多机运行状态，一眼看清";
+                        status_text: root.status_text;
+                        status_bad: root.status_bad;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 12px;
+                            for r in root.resources: Panel {
+                                height: 148px;
+                                fill: r.online ? #ffffff0b : #ffffff06;
+                                VerticalLayout {
+                                    padding: 15px;
+                                    spacing: 9px;
+
+                                    HorizontalLayout {
+                                        spacing: 9px;
+                                        Text {
+                                            text: "●";
+                                            font-size: 11px;
+                                            color: r.online ? #5ee6b1 : #6d7890;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: r.name;
+                                            font-size: 21px;
+                                            font-weight: 700;
+                                            color: r.online ? #edf3fd : #7c89a1;
+                                            horizontal-stretch: 1;
+                                            horizontal-alignment: left;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: r.detail;
+                                            font-size: 13px;
+                                            color: #8292ac;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Rectangle {
+                                            width: 56px;
+                                            height: 26px;
+                                            border-radius: 13px;
+                                            background: r.online ? #5ee6b11a : #ffffff0a;
+                                            Text {
+                                                text: r.online ? "在线" : "离线";
+                                                font-size: 12px;
+                                                color: r.online ? #72e3b6 : #7c89a1;
+                                                width: 100%;
+                                                height: 100%;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 18px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 4px;
+                                            HorizontalLayout {
+                                                Text { text: "CPU"; font-size: 12px; color: #8191aa; vertical-alignment: center; }
+                                                Text {
+                                                    text: r.cpu_t;
+                                                    font-size: 20px;
+                                                    font-weight: 700;
+                                                    color: !r.online ? #6f7c95 : (r.cpu > 90.0 ? #ff7b85 : #7bdcff);
+                                                    horizontal-stretch: 1;
+                                                    horizontal-alignment: right;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            Rectangle {
+                                                height: 6px;
+                                                border-radius: 3px;
+                                                background: #ffffff12;
+                                                Rectangle {
+                                                    x: 0;
+                                                    width: Math.min(1.0, Math.max(0.0, r.cpu / 100.0)) * parent.width;
+                                                    height: 100%;
+                                                    border-radius: 3px;
+                                                    background: r.cpu > 90.0 ? #ff7b85 : #6dd6ff;
+                                                }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 4px;
+                                            HorizontalLayout {
+                                                Text { text: "内存"; font-size: 12px; color: #8191aa; vertical-alignment: center; }
+                                                Text {
+                                                    text: r.mem_t;
+                                                    font-size: 20px;
+                                                    font-weight: 700;
+                                                    color: !r.online ? #6f7c95 : (r.mem > 90.0 ? #ff7b85 : #72e3b6);
+                                                    horizontal-stretch: 1;
+                                                    horizontal-alignment: right;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            Rectangle {
+                                                height: 6px;
+                                                border-radius: 3px;
+                                                background: #ffffff12;
+                                                Rectangle {
+                                                    x: 0;
+                                                    width: Math.min(1.0, Math.max(0.0, r.mem / 100.0)) * parent.width;
+                                                    height: 100%;
+                                                    border-radius: 3px;
+                                                    background: r.mem > 90.0 ? #ff7b85 : #5ee6b1;
+                                                }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 4px;
+                                            HorizontalLayout {
+                                                Text { text: "磁盘"; font-size: 12px; color: #8191aa; vertical-alignment: center; }
+                                                Text {
+                                                    text: r.disk_t;
+                                                    font-size: 20px;
+                                                    font-weight: 700;
+                                                    color: !r.online ? #6f7c95 : (r.disk > 90.0 ? #ff7b85 : #ffc66d);
+                                                    horizontal-stretch: 1;
+                                                    horizontal-alignment: right;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            Rectangle {
+                                                height: 6px;
+                                                border-radius: 3px;
+                                                background: #ffffff12;
+                                                Rectangle {
+                                                    x: 0;
+                                                    width: Math.min(1.0, Math.max(0.0, r.disk / 100.0)) * parent.width;
+                                                    height: 100%;
+                                                    border-radius: 3px;
+                                                    background: r.disk > 90.0 ? #ff7b85 : #ffc66d;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: r.net_t; font-size: 14px; color: #7bdcff; vertical-alignment: center; overflow: elide; }
+                                        Text { text: r.gpu_t; font-size: 14px; color: #b8a7ff; vertical-alignment: center; overflow: elide; }
+                                        Text {
+                                            text: r.temp_t;
+                                            font-size: 14px;
+                                            color: r.hot ? #ff7b85 : #94a5c1;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "在要监控的电脑上运行 Glances，并把地址加进 hosts 配置即可";
+                                font-size: 13px;
+                                color: #5f6e8a;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ================= 生活 / 快捷页 =================
+            if root.page == 3 && root.page_life_enabled: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 14px;
+
+                    PageHeader {
+                        title: "快捷与生活";
+                        subtitle: "场景、媒体与今日待办";
+                        status_text: root.status_text;
+                        status_bad: root.status_bad;
+                    }
+
+                    HorizontalLayout {
+                        height: 86px;
+                        spacing: 14px;
+
+                        Panel {
+                            horizontal-stretch: 1.12;
+                            fill: #ffffff0b;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 14px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: "专注计时";
+                                        font-size: 12px;
+                                        color: #8d9db8;
+                                    }
+                                    Text {
+                                        text: root.countdown_text == "" ? "00:00" : root.countdown_text;
+                                        font-size: 30px;
+                                        font-weight: 700;
+                                        color: #ffc66d;
+                                        overflow: elide;
+                                    }
+                                }
+                                SoftButton {
+                                    width: 52px;
+                                    label: "+5";
+                                    clicked => { root.timer_add(5); }
+                                }
+                                SoftButton {
+                                    width: 56px;
+                                    label: "+15";
+                                    clicked => { root.timer_add(15); }
+                                }
+                                SoftButton {
+                                    width: 72px;
+                                    label: root.timer_running ? "暂停" : "开始";
+                                    primary: true;
+                                    clicked => { root.timer_toggle(); }
+                                }
+                            }
+                        }
+
+                        Panel {
+                            horizontal-stretch: 0.88;
+                            fill: #ffffff0b;
+                            VerticalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 12px;
+                                padding-bottom: 12px;
+                                spacing: 4px;
+                                Text {
+                                    text: "留言板";
+                                    font-size: 12px;
+                                    color: #8d9db8;
+                                }
+                                Text {
+                                    text: root.notes_text == "" ? "还没有留言" : root.notes_text;
+                                    font-size: 16px;
+                                    color: root.notes_text == "" ? #66758f : #e2ebf8;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                    vertical-stretch: 1;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.acts.length == 0: Rectangle {
+                        width: 100%;
+                        vertical-stretch: 1;
+                        background: transparent;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 82px;
+                                    height: 82px;
+                                    border-radius: 41px;
+                                    background: #ffffff0b;
+                                    Text {
+                                        text: "☼";
+                                        font-size: 34px;
+                                        color: #6d84a8;
+                                        width: 100%;
+                                        height: 100%;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "还没有场景或待办";
+                                font-size: 21px;
+                                font-weight: 600;
+                                color: #c7d3e6;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Home Assistant 中的场景、脚本、媒体与待办会自动汇总到这里";
+                                font-size: 14px;
+                                color: #72829d;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.acts.length > 0: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 9px;
+
+                            for a in root.acts: Rectangle {
+                                height: a.kind == "media" ? 112px : 64px;
+                                border-radius: 16px;
+                                background: a.kind == "media" ? #ffffff0e : #ffffff09;
+                                border-width: 1px;
+                                border-color: a.kind == "media" ? #6dd6ff26 : #ffffff12;
+                                clip: true;
+
+                                // 媒体卡：独立一行控制区，扩大触控目标
+                                if a.kind == "media": VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        Rectangle {
+                                            width: 34px;
+                                            height: 34px;
+                                            border-radius: 17px;
+                                            background: #6dd6ff1c;
+                                            Text {
+                                                text: "♪";
+                                                font-size: 17px;
+                                                color: #8ee4ff;
+                                                width: 100%;
+                                                height: 100%;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Text {
+                                            text: a.label;
+                                            font-size: 18px;
+                                            color: #edf3fd;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: a.sub;
+                                            font-size: 13px;
+                                            color: #7bdcff;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        SoftButton {
+                                            horizontal-stretch: 1;
+                                            height: 40px;
+                                            label: "上一首";
+                                            clicked => { root.media_ctl(a.idx, 0); }
+                                        }
+                                        SoftButton {
+                                            horizontal-stretch: 1;
+                                            height: 40px;
+                                            label: "播放 / 暂停";
+                                            primary: true;
+                                            clicked => { root.media_ctl(a.idx, 1); }
+                                        }
+                                        SoftButton {
+                                            horizontal-stretch: 1;
+                                            height: 40px;
+                                            label: "下一首";
+                                            clicked => { root.media_ctl(a.idx, 2); }
+                                        }
+                                        SoftButton {
+                                            horizontal-stretch: 1;
+                                            height: 40px;
+                                            label: "音量 −";
+                                            clicked => { root.media_ctl(a.idx, 4); }
+                                        }
+                                        SoftButton {
+                                            horizontal-stretch: 1;
+                                            height: 40px;
+                                            label: "音量 +";
+                                            clicked => { root.media_ctl(a.idx, 3); }
+                                        }
+                                    }
+                                }
+
+                                // 普通条目
+                                if a.kind != "media": HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 11px;
+
+                                    if a.kind == "todoitem": Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 9px;
+                                        background: a.sub == "✓ 已完成" ? #5ee6b122 : #ffffff0b;
+                                        border-width: 1px;
+                                        border-color: a.sub == "✓ 已完成" ? #5ee6b166 : #ffffff25;
+                                        Text {
+                                            text: a.sub == "✓ 已完成" ? "✓" : "";
+                                            font-size: 18px;
+                                            font-weight: 700;
+                                            color: #72e3b6;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    if a.kind != "todoitem": Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 17px;
+                                        background: #ffffff0c;
+                                        Text {
+                                            text: a.kind == "quick" ? "✦" : (a.kind == "scene" ? "◈" : (a.kind == "script" ? "⚙" : (a.kind == "person" ? "◉" : (a.kind == "notif" ? "!" : (a.kind == "calendar" ? "▦" : "○")))));
+                                            font-size: 15px;
+                                            color: a.kind == "person" ? #72e3b6 : #8edfff;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: a.label;
+                                            font-size: 18px;
+                                            color: #e8effa;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: a.sub;
+                                            font-size: 12px;
+                                            color: a.kind == "person" ? #72e3b6 : #8090aa;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    if a.act && a.kind != "todoitem": Rectangle {
+                                        width: 58px;
+                                        height: 30px;
+                                        border-radius: 15px;
+                                        background: #6dd6ff1c;
+                                        Text {
+                                            text: "执行";
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: #8ee4ff;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                if a.act && a.kind != "media": TouchArea {
+                                    clicked => {
+                                        if a.kind == "todoitem" { root.todo_toggle(a.idx); }
+                                        else { root.act2(a.idx); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "场景、脚本、媒体、待办与日历由 Home Assistant 自动同步";
+                                font-size: 13px;
+                                color: #5f6e8a;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ================= 监控页 =================
+            if root.page == 4 && root.page_monitor_enabled: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 14px;
+
+                    PageHeader {
+                        title: "监控";
+                        subtitle: "点按画面可全屏放大";
+                        status_text: root.status_text;
+                        status_bad: root.status_bad;
+                    }
+
+                    if root.cams.length == 0: Rectangle {
+                        width: 100%;
+                        vertical-stretch: 1;
+                        background: transparent;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 86px;
+                                    height: 86px;
+                                    border-radius: 43px;
+                                    background: #ffffff0b;
+                                    Text {
+                                        text: "◉";
+                                        font-size: 36px;
+                                        color: #6d84a8;
+                                        width: 100%;
+                                        height: 100%;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "暂无摄像头";
+                                font-size: 22px;
+                                font-weight: 600;
+                                color: #c7d3e6;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "在 Home Assistant 接入 Tapo 等摄像头后会自动出现";
+                                font-size: 14px;
+                                color: #72829d;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.cams.length > 0: ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 14px;
+                            for c in root.cams: HorizontalLayout {
+                                alignment: center;
+                                CamCard {
+                                    width: root.cams.length == 1 ? 860px : 760px;
+                                    img_height: root.cams.length == 1 ? 420px : 350px;
+                                    idx: c.idx;
+                                    cam_name: c.name;
+                                    cam_img: c.img;
+                                    opened(idx) => { root.focus_cam(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= 全局：告警横幅（浮于所有页顶部；摄像头全屏时让位） =================
+    if root.alarm_on && !root.focus_on: Rectangle {
+        x: 114px;
+        y: 20px;
+        width: root.width - 136px;
+        height: 56px;
+        border-radius: 16px;
+        background: #7f1d1d;
+        border-width: 1px;
+        border-color: #ff7b8566;
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 16px;
+            spacing: 12px;
+            Text {
+                text: root.alarm_text;
+                font-size: 20px;
+                font-weight: 700;
+                color: #fee2e2;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.page_monitor_enabled: Text {
+                text: "查看监控 ›";
+                font-size: 16px;
+                font-weight: 600;
+                color: #ffd0d0;
+                vertical-alignment: center;
+            }
+        }
+        if root.page_monitor_enabled: TouchArea { clicked => { root.open_monitor(); } }
+    }
+
+    // ================= 全局：摄像头全屏 =================
+    if root.focus_on: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #02050cf5;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 10px;
+                Text {
+                    text: root.focus_name;
+                    font-size: 20px;
+                    font-weight: 600;
+                    color: #e8effa;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "点击任意处关闭";
+                    font-size: 14px;
+                    color: #8d9db8;
+                    vertical-alignment: center;
+                }
+            }
+            Image {
+                source: root.focus_img;
+                width: 100%;
+                height: 100%;
+                image-fit: contain;
+            }
+        }
+        TouchArea { clicked => { root.close_cam(); } }
+    }
+}

@@ -1,0 +1,25 @@
+# Rust build artifacts and local cargo caches
+/target/
+
+# Generated logs and temporary files
+*.log
+*.tmp
+__pycache__/
+*.pyc
+
+# Local deployment artifacts (not tracked)
+/fnpack/solune.fpk
+/fnpack/*.tgz
+/fnpack/var/
+/fnpack/app/server/solune
+/fnpack/app/server/settings.html
+/fnpack/app/server/settings.js
+/fnpack/app/server/solune_settings_core.py
+/fnpack/app/server/__pycache__/
+
+# Credentials and private keys
+beszel_agent_key
+*.key
+*.pem
+.env
+.env.*

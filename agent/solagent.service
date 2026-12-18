@@ -1,0 +1,17 @@
+[Unit]
+Description=Solune resource agent (beszel-compatible JSON over HTTP)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/solagent 61210
+Restart=always
+RestartSec=3
+# 只读系统视图即可，无需特权
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=/proc /sys
+
+[Install]
+WantedBy=multi-user.target
