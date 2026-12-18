@@ -3,7 +3,7 @@ import { ScrollView, Slider } from "std-widgets.slint";
 export struct FcastRow { day: string, cond: string, range: string }
 export struct DayRow { label: string, num: string, today: bool }
 export struct DevRow { idx: int, name: string, st: string, on: bool, kind: string, min: float, max: float, val: float, x: float, y: float, icon: string, l1: string, l2: string, l3: string }
-export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, online: bool, hot: bool }
+export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, online: bool, hot: bool, cpu_hot: bool, mem_hot: bool, disk_hot: bool, temp_hot: bool, stale: bool, status_t: string }
 export struct ActRow { idx: int, label: string, sub: string, act: bool, kind: string }
 export struct CamRow { idx: int, name: string, img: image }
 
@@ -15,6 +15,42 @@ component Panel inherits Rectangle {
     border-width: 1px;
     border-color: #ffffff16;
     clip: true;
+}
+
+component MetricBar inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> pct: 0.0;
+    in property <bool> online: true;
+    in property <bool> hot: false;
+    in property <color> accent: #6dd6ff;
+
+    horizontal-stretch: 1;
+    spacing: 4px;
+    HorizontalLayout {
+        Text { text: root.label; font-size: 12px; color: #8191aa; vertical-alignment: center; }
+        Text {
+            text: root.value;
+            font-size: 20px;
+            font-weight: 700;
+            color: !root.online ? #6f7c95 : (root.hot ? #ff7b85 : root.accent);
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: #ffffff12;
+        Rectangle {
+            x: 0;
+            width: Math.min(1.0, Math.max(0.0, root.pct / 100.0)) * parent.width;
+            height: 100%;
+            border-radius: 3px;
+            background: !root.online ? #6f7c95 : (root.hot ? #ff7b85 : root.accent);
+        }
+    }
 }
 
 component SoftButton inherits Rectangle {
@@ -703,6 +739,8 @@ export component Dashboard inherits Window {
     in property <[DayRow]> week;
     in property <[DevRow]> devs;
     in property <[ResRow]> resources;
+    in property <string> resource_status_text: "";
+    in property <bool> resource_status_bad: false;
     in property <[ActRow]> acts;
     in property <[CamRow]> cams;
     in property <int> page: 0;
@@ -1303,18 +1341,41 @@ export component Dashboard inherits Window {
                     PageHeader {
                         title: "资源监控";
                         subtitle: "多机运行状态，一眼看清";
-                        status_text: root.status_text;
-                        status_bad: root.status_bad;
+                        status_text: root.resource_status_text;
+                        status_bad: root.resource_status_bad;
                     }
 
-                    ScrollView {
+                    if root.resources.length == 0: Panel {
+                        vertical-stretch: 1;
+                        fill: #ffffff08;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Text {
+                                text: "还没有资源监控主机";
+                                font-size: 18px;
+                                font-weight: 600;
+                                color: #b8c6dd;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "在 fnOS 设置页「资源监控主机」添加 solagent 或 Beszel 官方 agent";
+                                font-size: 13px;
+                                color: #5f6e8a;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.resources.length > 0: ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
                             width: 100%;
                             spacing: 12px;
                             for r in root.resources: Panel {
-                                height: 148px;
-                                fill: r.online ? #ffffff0b : #ffffff06;
+                                height: (r.online || r.stale) ? 148px : 92px;
+                                fill: r.online ? #ffffff0b : (r.stale ? #ffffff09 : #ffffff06);
                                 VerticalLayout {
                                     padding: 15px;
                                     spacing: 9px;
@@ -1324,14 +1385,14 @@ export component Dashboard inherits Window {
                                         Text {
                                             text: "●";
                                             font-size: 11px;
-                                            color: r.online ? #5ee6b1 : #6d7890;
+                                            color: r.online ? #5ee6b1 : (r.stale ? #ffc66d : #6d7890);
                                             vertical-alignment: center;
                                         }
                                         Text {
                                             text: r.name;
                                             font-size: 21px;
                                             font-weight: 700;
-                                            color: r.online ? #edf3fd : #7c89a1;
+                                            color: r.online ? #edf3fd : (r.stale ? #aab7cd : #7c89a1);
                                             horizontal-stretch: 1;
                                             horizontal-alignment: left;
                                             vertical-alignment: center;
@@ -1348,11 +1409,11 @@ export component Dashboard inherits Window {
                                             width: 56px;
                                             height: 26px;
                                             border-radius: 13px;
-                                            background: r.online ? #5ee6b11a : #ffffff0a;
+                                            background: r.online ? #5ee6b11a : (r.stale ? #ffc66d1a : #ffffff0a);
                                             Text {
-                                                text: r.online ? "在线" : "离线";
+                                                text: r.status_t;
                                                 font-size: 12px;
-                                                color: r.online ? #72e3b6 : #7c89a1;
+                                                color: r.online ? #72e3b6 : (r.stale ? #ffc66d : #7c89a1);
                                                 width: 100%;
                                                 height: 100%;
                                                 horizontal-alignment: center;
@@ -1361,115 +1422,27 @@ export component Dashboard inherits Window {
                                         }
                                     }
 
-                                    HorizontalLayout {
+                                    if r.online || r.stale: HorizontalLayout {
                                         spacing: 18px;
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: 4px;
-                                            HorizontalLayout {
-                                                Text { text: "CPU"; font-size: 12px; color: #8191aa; vertical-alignment: center; }
-                                                Text {
-                                                    text: r.cpu_t;
-                                                    font-size: 20px;
-                                                    font-weight: 700;
-                                                    color: !r.online ? #6f7c95 : (r.cpu > 90.0 ? #ff7b85 : #7bdcff);
-                                                    horizontal-stretch: 1;
-                                                    horizontal-alignment: right;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-                                            Rectangle {
-                                                height: 6px;
-                                                border-radius: 3px;
-                                                background: #ffffff12;
-                                                Rectangle {
-                                                    x: 0;
-                                                    width: Math.min(1.0, Math.max(0.0, r.cpu / 100.0)) * parent.width;
-                                                    height: 100%;
-                                                    border-radius: 3px;
-                                                    background: r.cpu > 90.0 ? #ff7b85 : #6dd6ff;
-                                                }
-                                            }
-                                        }
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: 4px;
-                                            HorizontalLayout {
-                                                Text { text: "内存"; font-size: 12px; color: #8191aa; vertical-alignment: center; }
-                                                Text {
-                                                    text: r.mem_t;
-                                                    font-size: 20px;
-                                                    font-weight: 700;
-                                                    color: !r.online ? #6f7c95 : (r.mem > 90.0 ? #ff7b85 : #72e3b6);
-                                                    horizontal-stretch: 1;
-                                                    horizontal-alignment: right;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-                                            Rectangle {
-                                                height: 6px;
-                                                border-radius: 3px;
-                                                background: #ffffff12;
-                                                Rectangle {
-                                                    x: 0;
-                                                    width: Math.min(1.0, Math.max(0.0, r.mem / 100.0)) * parent.width;
-                                                    height: 100%;
-                                                    border-radius: 3px;
-                                                    background: r.mem > 90.0 ? #ff7b85 : #5ee6b1;
-                                                }
-                                            }
-                                        }
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: 4px;
-                                            HorizontalLayout {
-                                                Text { text: "磁盘"; font-size: 12px; color: #8191aa; vertical-alignment: center; }
-                                                Text {
-                                                    text: r.disk_t;
-                                                    font-size: 20px;
-                                                    font-weight: 700;
-                                                    color: !r.online ? #6f7c95 : (r.disk > 90.0 ? #ff7b85 : #ffc66d);
-                                                    horizontal-stretch: 1;
-                                                    horizontal-alignment: right;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-                                            Rectangle {
-                                                height: 6px;
-                                                border-radius: 3px;
-                                                background: #ffffff12;
-                                                Rectangle {
-                                                    x: 0;
-                                                    width: Math.min(1.0, Math.max(0.0, r.disk / 100.0)) * parent.width;
-                                                    height: 100%;
-                                                    border-radius: 3px;
-                                                    background: r.disk > 90.0 ? #ff7b85 : #ffc66d;
-                                                }
-                                            }
-                                        }
+                                        MetricBar { label: "CPU"; value: r.cpu_t; pct: r.cpu; online: r.online; hot: r.cpu_hot; accent: #6dd6ff; }
+                                        MetricBar { label: "内存"; value: r.mem_t; pct: r.mem; online: r.online; hot: r.mem_hot; accent: #5ee6b1; }
+                                        MetricBar { label: "磁盘"; value: r.disk_t; pct: r.disk; online: r.online; hot: r.disk_hot; accent: #ffc66d; }
                                     }
 
-                                    HorizontalLayout {
+                                    if r.online || r.stale: HorizontalLayout {
                                         spacing: 12px;
-                                        Text { text: r.net_t; font-size: 14px; color: #7bdcff; vertical-alignment: center; overflow: elide; }
+                                        Text { text: r.net_t == "" ? "" : "网速 " + r.net_t; font-size: 14px; color: #7bdcff; vertical-alignment: center; overflow: elide; }
                                         Text { text: r.gpu_t; font-size: 14px; color: #b8a7ff; vertical-alignment: center; overflow: elide; }
                                         Text {
-                                            text: r.temp_t;
+                                            text: r.temp_t == "" ? "" : "温度 " + r.temp_t;
                                             font-size: 14px;
-                                            color: r.hot ? #ff7b85 : #94a5c1;
+                                            color: r.temp_hot ? #ff7b85 : #94a5c1;
                                             horizontal-stretch: 1;
                                             vertical-alignment: center;
                                             overflow: elide;
                                         }
                                     }
                                 }
-                            }
-                            Text {
-                                text: "在要监控的电脑上运行 Glances，并把地址加进 hosts 配置即可";
-                                font-size: 13px;
-                                color: #5f6e8a;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
                             }
                         }
                     }

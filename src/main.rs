@@ -1,6 +1,7 @@
 slint::include_modules!();
 
 mod lunar;
+mod resmon;
 
 use chrono::{Datelike, Local, Timelike};
 use slint::{ModelRc, Timer, TimerMode, VecModel};
@@ -1203,182 +1204,6 @@ fn bg_for_hour(h: f64, sunrise: f64, sunset: f64) -> slint::Color {
     )
 }
 
-// ---------------- 资源（Beszel 协议：自写 solagent / beszel 官方） ----------------
-fn load_hosts() -> Vec<(String, String)> {
-    let mut v = Vec::new();
-    if let Ok(t) = std::fs::read_to_string(hosts_file()) {
-        for line in t.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((n, u)) = line.split_once('|') {
-                v.push((n.trim().to_string(), u.trim().to_string()));
-            }
-        }
-    }
-    if v.is_empty() {
-        v.push(("fnOS本机".to_string(), "http://127.0.0.1:61210".to_string()));
-    }
-    v
-}
-
-fn fmt_rate(bytes_per_s: f64) -> String {
-    if bytes_per_s >= 1024.0 * 1024.0 {
-        format!("{:.1}MB/s", bytes_per_s / 1024.0 / 1024.0)
-    } else if bytes_per_s >= 1024.0 {
-        format!("{:.0}KB/s", bytes_per_s / 1024.0)
-    } else if bytes_per_s > 0.0 {
-        format!("{:.0}B/s", bytes_per_s)
-    } else {
-        String::new()
-    }
-}
-
-fn offline_row(name: &str) -> ResRow {
-    ResRow {
-        name: name.into(),
-        cpu: 0.0,
-        mem: 0.0,
-        disk: 0.0,
-        cpu_t: "--".into(),
-        mem_t: "--".into(),
-        disk_t: "--".into(),
-        net_t: "".into(),
-        gpu_t: "".into(),
-        temp_t: "".into(),
-        detail: "离线".into(),
-        online: false,
-        hot: false,
-    }
-}
-
-// hosts 行 URL 的数据源（Glances 支持已移除，2026-12-18）：
-//   http(s)://...          → 自写 solagent（GET / 即回 beszel info JSON）
-//   beszel+http://...      → 同上（旧写法，兼容存量行）
-//   beszel+ssh://host:port → beszel 官方 agent（ssh 直拉 legacy JSON）
-#[derive(Debug)]
-enum HostKind { BeszelHttp, BeszelSsh }
-
-fn host_kind(url: &str) -> (HostKind, &str) {
-    if let Some(addr) = url.strip_prefix("beszel+ssh://") {
-        return (HostKind::BeszelSsh, addr);
-    }
-    if let Some(rest) = url.strip_prefix("beszel+") {
-        return (HostKind::BeszelHttp, rest);
-    }
-    (HostKind::BeszelHttp, url)
-}
-
-fn ssh_addr(addr: &str) -> Option<(&str, &str)> {
-    let (h, p) = addr.rsplit_once(':')?;
-    if h.is_empty() || p.is_empty() || !p.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    Some((h, p))
-}
-
-fn beszel_key_file() -> String {
-    env_path(
-        "SOLUNE_BESZEL_KEY",
-        &format!("{}/.config/beszel_agent_key", home_dir()),
-    )
-}
-
-/// ssh 直拉 beszel 官方 agent（legacy 分支：非 beszel 版本串客户端 → 一次性 JSON）
-fn fetch_beszel_ssh(addr: &str) -> Option<serde_json::Value> {
-    let (host, port) = ssh_addr(addr)?;
-    let key = beszel_key_file();
-    let out = std::process::Command::new("ssh")
-        .arg("-i").arg(&key)
-        .arg("-p").arg(port)
-        .args([
-            "-o", "BatchMode=yes",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
-            "-o", "ConnectTimeout=4",
-        ])
-        .arg(format!("solune@{}", host))
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&out.stdout).ok()
-}
-
-// beszel 电池充电状态枚举（源码 internal/hub/mcp/tools.go batteryStateNames）
-const BAT_STATE: [&str; 6] = ["未知", "空", "已充满", "充电中", "放电中", "待机"];
-
-/// 解析 Beszel CombinedData 子集（info.*）→ ResRow。
-/// 字段全部防御性可选：缺失/坏值按 0/空处理，只要 JSON 可解析即 online。
-fn parse_beszel(name: &str, v: &serde_json::Value) -> ResRow {
-    let info = &v["info"];
-    let cpu = info["cpu"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32;
-    let mem = info["mp"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32;
-    let disk = info["dp"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32;
-    let load1 = info["la"].get(0).and_then(|x| x.as_f64()).unwrap_or(0.0);
-    // bb = 全网卡速率和 B/s（beszel BandwidthBytes 语义）
-    let net_t = fmt_rate(info["bb"].as_f64().unwrap_or(0.0).max(0.0));
-    // dt = 代表温度；超出合理范围丢弃
-    let dt = info["dt"].as_f64().filter(|t| (0.0..=150.0).contains(t));
-    let temp_t = dt.map(|t| format!("{:.0}\u{00b0}C", t)).unwrap_or_default();
-    let gpu_t = info["g"]
-        .as_f64()
-        .filter(|g| *g > 0.0)
-        .map(|g| format!("GPU{:.0}%", g))
-        .unwrap_or_default();
-    let batt_s = match (
-        info["bat"].get(0).and_then(|x| x.as_u64()),
-        info["bat"].get(1).and_then(|x| x.as_u64()),
-    ) {
-        (Some(p), Some(st)) => format!(
-            "电池{}%({})",
-            p.min(100),
-            BAT_STATE.get(st as usize).unwrap_or(&"未知")
-        ),
-        _ => String::new(),
-    };
-    let detail = format!("负载{:.2}  {}  {}", load1, temp_t, batt_s).trim().to_string();
-    let hot = cpu > 90.0 || mem > 90.0 || disk > 90.0 || dt.map(|t| t > 80.0).unwrap_or(false);
-    ResRow {
-        name: name.into(),
-        cpu,
-        mem,
-        disk,
-        cpu_t: format!("{:.0}%", cpu).as_str().into(),
-        mem_t: format!("{:.0}%", mem).as_str().into(),
-        disk_t: format!("{:.0}%", disk).as_str().into(),
-        net_t: net_t.as_str().into(),
-        gpu_t: gpu_t.as_str().into(),
-        temp_t: temp_t.as_str().into(),
-        detail: detail.as_str().into(),
-        online: true,
-        hot,
-    }
-}
-
-fn build_res(name: &str, url: &str) -> ResRow {
-    let (kind, rest) = host_kind(url);
-    match kind {
-        HostKind::BeszelHttp => {
-            let got = ureq::get(rest)
-                .timeout(Duration::from_secs(4))
-                .call()
-                .ok()
-                .and_then(|resp| resp.into_json().ok());
-            match got {
-                Some(v) => parse_beszel(name, &v),
-                None => offline_row(name),
-            }
-        }
-        HostKind::BeszelSsh => match fetch_beszel_ssh(rest) {
-            Some(v) => parse_beszel(name, &v),
-            None => offline_row(name),
-        },
-    }
-}
-
 fn push_row(
     rows: &mut Vec<ActRow>,
     map: &mut Vec<(String, String, String)>,
@@ -1853,22 +1678,50 @@ fn main() -> Result<(), slint::PlatformError> {
     // 资源轮询（含 hosts 热加载）
     let wh = ui.as_weak();
     std::thread::spawn(move || {
-        let mut hosts = load_hosts();
+        let mut monitor = resmon::Monitor::new(resmon::load_hosts_from(&hosts_file()));
         let mut last_m = mtime(&hosts_file());
+        let mut last_sig: Option<String> = None;
         loop {
+            let cycle_start = std::time::Instant::now();
             let now_m = mtime(&hosts_file());
             if now_m != last_m {
-                hosts = load_hosts();
+                monitor.set_hosts(resmon::load_hosts_from(&hosts_file()));
                 last_m = now_m;
             }
-            let rows: Vec<ResRow> = hosts.iter().map(|(n, u)| build_res(n, u)).collect();
+            let rows = monitor.poll();
+            let total = rows.len();
+            let online = rows.iter().filter(|r| r.online).count();
+            let status = if total == 0 {
+                "未配置资源监控主机".to_string()
+            } else {
+                format!(
+                    "资源 {} · {}/{} 在线",
+                    Local::now().format("%H:%M"),
+                    online,
+                    total
+                )
+            };
+            let status_bad = total > 0 && online < total;
+            let sig = resmon::row_sig(&rows);
+            let changed = last_sig.as_deref() != Some(sig.as_str());
+            if changed {
+                last_sig = Some(sig);
+            }
             let w = wh.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = w.upgrade() {
-                    ui.set_resources(ModelRc::new(VecModel::from(rows)));
+                    if changed {
+                        ui.set_resources(ModelRc::new(VecModel::from(rows)));
+                    }
+                    ui.set_resource_status_text(status.as_str().into());
+                    ui.set_resource_status_bad(status_bad);
                 }
             });
-            std::thread::sleep(Duration::from_secs(5));
+            let period = Duration::from_secs(5);
+            let elapsed = cycle_start.elapsed();
+            if elapsed < period {
+                std::thread::sleep(period - elapsed);
+            }
         }
     });
 
@@ -2532,133 +2385,4 @@ mod tests {
         assert_eq!(tiles[0].name.as_str(), "Mi AI Speaker Pro");
     }
 
-    // ---- Beszel 协议数据源（solagent / beszel 官方 agent 共用解析）----
-    #[test]
-    fn host_kind_dispatch_and_strip() {
-        // Glances 移除后（2026-12-18）：http(s):// 即自写 agent（beszel JSON over HTTP）
-        let (k, u) = host_kind("http://1.2.3.4:61210");
-        assert!(matches!(k, HostKind::BeszelHttp));
-        assert_eq!(u, "http://1.2.3.4:61210");
-        let (k, u) = host_kind("https://nas:61210");
-        assert!(matches!(k, HostKind::BeszelHttp));
-        assert_eq!(u, "https://nas:61210");
-        let (k, u) = host_kind("beszel+http://1.2.3.4:61210");
-        assert!(matches!(k, HostKind::BeszelHttp));
-        assert_eq!(u, "http://1.2.3.4:61210");
-        let (k, u) = host_kind("beszel+ssh://1.2.3.4:18189");
-        assert!(matches!(k, HostKind::BeszelSsh));
-        assert_eq!(u, "1.2.3.4:18189");
-        // 未知 beszel+ 前缀：剥掉 beszel+ 后按原样走 ureq，自然 offline 不 panic
-        let (k, u) = host_kind("beszel+ftp://x");
-        assert!(matches!(k, HostKind::BeszelHttp));
-        assert_eq!(u, "ftp://x");
-    }
-
-    #[test]
-    fn parse_beszel_full_row() {
-        let v = json!({"info":{"cpu":11.4,"mp":32.1,"dp":37.4,"la":[0.73,0.58,0.51],
-            "bb":20296,"dt":44.0,"g":12.0,"bat":[96,5],"u":54391,"v":"solagent/0.1.0"}});
-        let r = parse_beszel("测试机", &v);
-        assert!(r.online);
-        assert!((r.cpu - 11.4).abs() < 0.05);
-        assert!((r.mem - 32.1).abs() < 0.05);
-        assert!((r.disk - 37.4).abs() < 0.05);
-        assert_eq!(r.net_t.as_str(), "20KB/s");
-        assert_eq!(r.temp_t.as_str(), "44\u{00b0}C");
-        assert_eq!(r.gpu_t.as_str(), "GPU12%");
-        assert!(r.detail.contains("负载0.73"), "detail={}", r.detail);
-        assert!(r.detail.contains("电池96%(待机)"), "detail={}", r.detail);
-        assert!(!r.hot);
-    }
-
-    #[test]
-    fn parse_beszel_missing_fields_stays_online() {
-        let r = parse_beszel("空", &json!({"info":{}}));
-        assert!(r.online);
-        assert_eq!(r.cpu, 0.0);
-        assert_eq!(r.net_t.as_str(), "");
-        assert_eq!(r.temp_t.as_str(), "");
-        assert!(!r.detail.contains("电池"));
-        // 连 info 都没有也不炸
-        let r2 = parse_beszel("无info", &json!({}));
-        assert!(r2.online);
-    }
-
-    #[test]
-    fn parse_beszel_bad_values_no_panic() {
-        let v = json!({"info":{"cpu":"x","bat":"y","la":[],"dt":-999,"bb":-5,"mp":null}});
-        let r = parse_beszel("坏值", &v);
-        assert!(r.online);
-        assert_eq!(r.cpu, 0.0);
-        assert_eq!(r.net_t.as_str(), "");   // 负速率归零 → 空串
-        assert_eq!(r.temp_t.as_str(), "");  // 负温度丢弃
-        assert!(!r.detail.contains("电池"));
-    }
-
-    #[test]
-    fn parse_beszel_hot_and_battery_states() {
-        let hot = parse_beszel("热", &json!({"info":{"cpu":95.0,"mp":10.0,"dp":10.0}}));
-        assert!(hot.hot);
-        let hot_t = parse_beszel("热", &json!({"info":{"dt":85.0}}));
-        assert!(hot_t.hot);
-        for (st, txt) in [(1u64, "空"), (2, "已充满"), (3, "充电中"), (4, "放电中"), (5, "待机")] {
-            let r = parse_beszel("b", &json!({"info":{"bat":[50, st]}}));
-            assert!(r.detail.contains(txt), "state {} 应显示 {}，detail={}", st, txt, r.detail);
-        }
-        // 未知 state 显示「未知」，不 panic
-        let r = parse_beszel("b", &json!({"info":{"bat":[50, 9]}}));
-        assert!(r.detail.contains("电池50%(未知)"));
-    }
-
-    #[test]
-    fn ssh_addr_split() {
-        assert_eq!(ssh_addr("1.2.3.4:18189"), Some(("1.2.3.4", "18189")));
-        assert_eq!(ssh_addr("host.local:45676"), Some(("host.local", "45676")));
-        assert_eq!(ssh_addr("1.2.3.4"), None);          // 无端口
-        assert_eq!(ssh_addr("1.2.3.4:"), None);          // 空端口
-        assert_eq!(ssh_addr("1.2.3.4:port"), None);      // 非数字端口
-    }
-
-    /// 全链路：scheme 分发 → HTTP 取数 → beszel 解析 → ResRow（本地线程起 mock）
-    #[test]
-    fn build_res_beszel_http_roundtrip() {
-        use std::io::Write as _;
-        use std::net::TcpListener;
-        let ln = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = ln.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let body = r#"{"info":{"cpu":11.4,"mp":32.1,"dp":37.4,"la":[0.73,0.5,0.5],
-                "bb":20296,"dt":44.0,"g":12.0,"bat":[96,5],"u":54391}}"#;
-            if let Ok((mut s, _)) = ln.accept() {
-                let mut buf = [0u8; 512];
-                let _ = std::io::Read::read(&mut s, &mut buf);
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(), body);
-                let _ = s.write_all(resp.as_bytes());
-            }
-        });
-        let r = build_res("自写机", &format!("beszel+http://127.0.0.1:{}", port));
-        assert!(r.online);
-        assert!((r.cpu - 11.4).abs() < 0.05);
-        assert_eq!(r.cpu_t.as_str(), "11%");
-        assert_eq!(r.mem_t.as_str(), "32%");
-        assert_eq!(r.disk_t.as_str(), "37%");
-        assert_eq!(r.net_t.as_str(), "20KB/s");
-        assert_eq!(r.temp_t.as_str(), "44\u{00b0}C");
-        assert_eq!(r.gpu_t.as_str(), "GPU12%");
-        assert!(r.detail.contains("负载0.73") && r.detail.contains("电池96%(待机)"));
-
-        // 死端口 → 离线且不 panic（旧 beszel+ 前缀与新裸 http 语义各测一次）
-        let dead = build_res("死机", "beszel+http://127.0.0.1:1");
-        assert!(!dead.online);
-        assert_eq!(dead.detail.as_str(), "离线");
-        let dead2 = build_res("死机2", "http://127.0.0.1:1");
-        assert!(!dead2.online);
-        assert_eq!(dead2.detail.as_str(), "离线");
-
-        // beszel+ssh 无 ssh/连不通 → 离线（不 panic，不影响其它主机）
-        let ssh = build_res("ssh死", "beszel+ssh://127.0.0.1:1");
-        assert!(!ssh.online);
-    }
 }
