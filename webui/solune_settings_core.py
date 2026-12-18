@@ -2,7 +2,7 @@
 """Solune Settings Core —— 多端通用设置面核心逻辑
 从 fnpack/app/server/mjpeg_ui.py 逐行抽取，逻辑完全不变
 """
-import argparse, glob, json, math, os, subprocess, threading, time, urllib.parse, urllib.request
+import argparse, base64, glob, json, math, os, random, socket, ssl, struct, subprocess, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ---------------- 运行期配置路径（导入前由调用方设置 env） ----------------
@@ -214,6 +214,139 @@ def ha_token():
         ha_at["token"] = json.loads(r.read().decode())["access_token"]
     return ha_at["token"]
 
+def _ws_ha_call(types):
+    """最小HA WebSocket客户端，批量调用config类API，仅标准库"""
+    types = [t for t in types if t is not None]
+    if not types:
+        return []
+    url = urllib.parse.urlparse(HA_URL)
+    host = url.hostname
+    port = url.port or (443 if url.scheme == "https" else 80)
+    path = "/api/websocket"
+    # 建立连接
+    sock = socket.create_connection((host, port), timeout=10)
+    if url.scheme == "https":
+        ctx = ssl.SSLContext()
+        sock = ctx.wrap_socket(sock, server_hostname=host)
+    try:
+        # 握手
+        key = base64.b64encode(random.getrandbits(128).to_bytes(16, "big")).decode()
+        handshake = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host}:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {key}",
+            "Sec-WebSocket-Version: 13",
+            "", "",
+        ]
+        sock.sendall("\r\n".join(handshake).encode())
+        # 读响应头
+        resp = b""
+        while b"\r\n\r\n" not in resp:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("ws handshake failed: connection closed")
+            resp += chunk
+        if not resp.startswith(b"HTTP/1.1 101 "):
+            raise RuntimeError(f"ws handshake failed: {resp.split(b'\r\n')[0].decode()}")
+        
+        def recv_frame():
+            """收完整帧，处理分片、ping、close"""
+            payload = b""
+            fin = False
+            while not fin:
+                head1, head2 = struct.unpack("!BB", sock.recv(2))
+                fin = (head1 & 0x80) != 0
+                opcode = head1 & 0x0F
+                masked = (head2 & 0x80) != 0
+                length = head2 & 0x7F
+                if length == 126:
+                    length = struct.unpack("!H", sock.recv(2))[0]
+                elif length == 127:
+                    length = struct.unpack("!Q", sock.recv(8))[0]
+                mask = sock.recv(4) if masked else b""
+                data = sock.recv(length) if length > 0 else b""
+                if masked:
+                    data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+                # 处理控制帧
+                if opcode == 0x8:
+                    raise RuntimeError("ws connection closed by server")
+                elif opcode == 0x9:
+                    # 回pong
+                    pong_head = struct.pack("!BB", 0x8A, len(data))
+                    pong_mask = random.getrandbits(32).to_bytes(4, "big")
+                    pong_data = bytes(b ^ pong_mask[i % 4] for i, b in enumerate(data))
+                    sock.sendall(pong_head + pong_mask + pong_data)
+                    continue
+                elif opcode == 0xA:
+                    continue  # 忽略pong
+                elif opcode not in (0x1, 0x0):
+                    raise RuntimeError(f"unsupported ws opcode {opcode}")
+                payload += data
+            return payload.decode("utf-8", "replace")
+        
+        def send_frame(data):
+            """发文本帧，带掩码"""
+            payload = data.encode("utf-8")
+            length = len(payload)
+            head = bytearray()
+            head.append(0x81)  # FIN + 文本帧
+            mask_bit = 0x80
+            if length < 126:
+                head.append(mask_bit | length)
+            elif length < 65536:
+                head.append(mask_bit | 126)
+                head.extend(struct.pack("!H", length))
+            else:
+                head.append(mask_bit | 127)
+                head.extend(struct.pack("!Q", length))
+            mask = random.getrandbits(32).to_bytes(4, "big")
+            head.extend(mask)
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            sock.sendall(head + payload)
+        
+        # 鉴权流程
+        hello = json.loads(recv_frame())
+        if hello.get("type") != "auth_required":
+            raise RuntimeError("expected auth_required")
+        send_frame(json.dumps({"type": "auth", "access_token": ha_token()}))
+        auth_resp = json.loads(recv_frame())
+        if auth_resp.get("type") != "auth_ok":
+            raise RuntimeError(f"auth failed: {auth_resp.get('message', 'unknown')}")
+        
+        # 发送请求
+        results = {}
+        req_id = 1
+        req_map = {}
+        for t in types:
+            req_map[req_id] = t
+            send_frame(json.dumps({"id": req_id, "type": t}))
+            req_id += 1
+        
+        # 收结果
+        start_time = time.time()
+        while len(results) < len(types) and (time.time() - start_time) < 15:
+            msg = json.loads(recv_frame())
+            if msg.get("type") == "result":
+                msg_id = msg.get("id")
+                if msg_id in req_map:
+                    if not msg.get("success", False):
+                        raise RuntimeError(f"request {req_map[msg_id]} failed: {msg.get('error', {}).get('message', 'unknown')}")
+                    results[msg_id] = msg.get("result")
+        if len(results) != len(types):
+            raise RuntimeError("timed out waiting for ws responses")
+        # 发close帧
+        close_frame = struct.pack("!BBH", 0x88, 0x02, 1000)
+        sock.sendall(close_frame)
+        # 按输入顺序返回结果
+        return [results[i+1] for i in range(len(types))]
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
 def ha_states():
     try:
         return _ha_states_with(ha_token())
@@ -259,20 +392,29 @@ def ha_entity_registry():
         with urllib.request.urlopen(req, timeout=8) as r:
             return json.loads(r.read().decode())
     except Exception:
-        raise RuntimeError("failed to get entity registry")
+        # REST失败，走WebSocket兜底
+        try:
+            return _ws_ha_call(["config/entity_registry/list"])[0]
+        except Exception:
+            raise RuntimeError("failed to get entity registry")
 
 def ha_devices():
     """获取HA设备列表"""
     try:
         at = ha_token()
-        req = urllib.request.Request(HA_URL + "/api/config/device_registry",
+        req = urllib.request.Request(HA_URL + "/api/config/devices",
                                     headers={"Authorization": "Bearer " + at})
         with urllib.request.urlopen(req, timeout=8) as r:
             devices = json.loads(r.read().decode())
             # 简化格式：仅保留device_id和name
             return [{"device_id": d["id"], "name": d["name_by_user"] or d["name"]} for d in devices]
     except Exception:
-        raise RuntimeError("failed to get devices")
+        # REST失败，走WebSocket兜底
+        try:
+            devices = _ws_ha_call(["config/device_registry/list"])[0]
+            return [{"device_id": d["id"], "name": d.get("name_by_user") or d.get("name", "")} for d in devices]
+        except Exception:
+            raise RuntimeError("failed to get devices")
 
 def build_entities_payload():
     """构造包含entities和devices的返回 payload"""
