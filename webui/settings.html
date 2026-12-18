@@ -450,7 +450,7 @@ input[type=range]{flex:1}
       var p = pt(e), dy = p.y - ly;
       if(!moved && (Math.abs(p.x - sx) > 8 || Math.abs(p.y - sy) > 8)) moved = true;
       if(Math.abs(dy) >= STEP){
-        pvInput('wheel', null, null, Math.round(-dy / STEP));  // 手指上移(dy<0)=内容下滚(s>0)
+        pvInput('wheel', p.x, p.y, Math.round(-dy / STEP));  // 手指上移(dy<0)=内容下滚(s>0)
         ly = p.y;
       }
     });
