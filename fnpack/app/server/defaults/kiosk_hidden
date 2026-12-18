@@ -1,0 +1,3 @@
+# 设备页隐藏清单：每行一个 entity_id，# 注释；改完重启应用生效
+# 说明：unavailable/unknown 的实体默认不进设备页，这里只列“在线但不该显示”的。
+# 按需添加你自己的 entity_id，例如：switch.example_plug
