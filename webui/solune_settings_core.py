@@ -249,7 +249,8 @@ def _ws_ha_call(types):
                 raise RuntimeError("ws handshake failed: connection closed")
             resp += chunk
         if not resp.startswith(b"HTTP/1.1 101 "):
-            raise RuntimeError(f"ws handshake failed: {resp.split(b'\r\n')[0].decode()}")
+            first_line = resp.split(b"\r\n")[0].decode(errors="replace")
+            raise RuntimeError(f"ws handshake failed: {first_line}")
         
         def recv_frame():
             """收完整帧，处理分片、ping、close"""
