@@ -1,0 +1,86 @@
+#!/bin/bash
+# 昼夕 Solune —— fnOS 应用生命周期（无 VNC）
+# run-as root：在实体屏用 Xorg 全屏跑 solune；同一块屏用 ffmpeg MJPEG 镜像到 fnOS 网页(6080)，
+# 网页点击/拖动由 xdotool 回灌到实体屏。实体屏与网页显示的是同一个实例。
+APP_DIR="${TRIM_APPDEST:-/var/apps/solune/app}"
+VAR="${TRIM_PKGVAR:-/var/apps/solune/var}"
+mkdir -p "$VAR" "$VAR/run"
+LOG_FILE="$VAR/info.log"; PID_DIR="$VAR/run"
+
+DISP="${SOLUNE_DISPLAY:-:1}"
+VTP="${SOLUNE_VT:-vt2}"
+RES="${SOLUNE_RES:-1366x768}"
+WEB_PORT="${SOLUNE_WEB_PORT:-6080}"
+BIN="$APP_DIR/server/solune"
+SESS="$APP_DIR/server/session.sh"
+MJ="$APP_DIR/server/mjpeg_ui.py"
+TOKEN_FILE="${SOLUNE_TOKEN_FILE:-$VAR/ha_refresh_token}"
+HOSTS_FILE="${SOLUNE_HOSTS_FILE:-$VAR/kiosk_hosts}"
+CFG_FILE="${SOLUNE_CONFIG_FILE:-$VAR/solune.json}"
+
+log_msg(){ echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"; }
+alive(){ [ -f "$PID_DIR/$1.pid" ] && kill -0 "$(cat "$PID_DIR/$1.pid" 2>/dev/null)" 2>/dev/null; }
+save(){ echo "$1" > "$PID_DIR/$2.pid"; }
+port_open(){ python3 - "$1" <<'PY' >/dev/null 2>&1
+import socket,sys
+s=socket.socket();s.settimeout(0.5)
+try:s.connect(("127.0.0.1",int(sys.argv[1])));sys.exit(0)
+except Exception:sys.exit(1)
+PY
+}
+
+start_all(){
+  if port_open "$WEB_PORT"; then log_msg "already running"; return 0; fi
+  log_msg "==== start (root, physical $DISP on $VTP) ===="
+  [ -f "$HOSTS_FILE" ] || printf 'fnOS本机|http://127.0.0.1:61210\n' > "$HOSTS_FILE"
+
+  # 释放可能的冲突：原实体屏 kiosk 服务占用 :0/vt1
+  systemctl stop solune-kiosk >/dev/null 2>&1
+  systemctl stop "getty@${VTP}" >/dev/null 2>&1
+
+  export WINIT_X11_SCALE_FACTOR=1 SOLUNE_BIN="$BIN"
+  export SOLUNE_TOKEN_FILE="$TOKEN_FILE" SOLUNE_HOSTS_FILE="$HOSTS_FILE"
+  export SOLUNE_FAVORITES_FILE="$VAR/kiosk_favorites" SOLUNE_HIDDEN_FILE="$VAR/kiosk_hidden"
+  export SOLUNE_QUICKACTS_FILE="$VAR/kiosk_quickacts" SOLUNE_NOTES_FILE="$VAR/kiosk_notes"
+  export SOLUNE_CONFIG_FILE="$CFG_FILE"
+  # beszel+ssh 数据源的 ssh 私钥（可选；不存在则该 scheme 显示离线）
+  export SOLUNE_BESZEL_KEY="${SOLUNE_BESZEL_KEY:-$VAR/beszel_agent_key}"
+
+  # 实体屏 X 会话（Xorg 直接驱动内置屏，-ac 免 Xauthority 便于本机抓流/注入）
+  # -nocursor：触屏中控不需要渲染鼠标指针
+  xinit "$SESS" -- /usr/bin/X "$DISP" "$VTP" -keeptty -nolisten tcp -ac -nocursor >>"$LOG_FILE" 2>&1 &
+  save "$!" xinit
+  for i in $(seq 1 80); do DISPLAY="$DISP" xdpyinfo >/dev/null 2>&1 && break; sleep 0.2; done
+  if ! DISPLAY="$DISP" xdpyinfo >/dev/null 2>&1; then
+    log_msg "ERROR: X 未起来（$DISP $VTP）"; tail -5 "$LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null; return 1
+  fi
+  log_msg "X up on $DISP ($VTP)"
+
+  # MJPEG 镜像 + 输入注入（同一块屏）
+  DISPLAY="$DISP" python3 "$MJ" --display "$DISP" --size "$RES" --port "$WEB_PORT" --bind 0.0.0.0 >>"$LOG_FILE" 2>&1 &
+  save "$!" mjpeg
+  for i in $(seq 1 60); do port_open "$WEB_PORT" && break; sleep 0.2; done
+  if port_open "$WEB_PORT"; then log_msg "mjpeg web up on :$WEB_PORT"; else log_msg "ERROR: web 未起来"; return 1; fi
+  return 0
+}
+
+stop_all(){
+  log_msg "==== stop ===="
+  if [ -f "$PID_DIR/mjpeg.pid" ]; then kill "$(cat "$PID_DIR/mjpeg.pid")" 2>/dev/null; fi
+  if [ -f "$PID_DIR/xinit.pid" ]; then kill "$(cat "$PID_DIR/xinit.pid")" 2>/dev/null; fi
+  sleep 1
+  pkill -x solune 2>/dev/null
+  pkill -x openbox 2>/dev/null
+  pkill -x Xorg 2>/dev/null
+  pkill -f "mjpeg_ui.py" 2>/dev/null
+  rm -f "$PID_DIR"/*.pid
+  command -v chvt >/dev/null 2>&1 && chvt 1 2>/dev/null
+  return 0
+}
+
+case "$1" in
+  start) start_all ;;
+  stop)  stop_all ;;
+  status) if port_open "$WEB_PORT"; then exit 0; else exit 3; fi ;;
+  *) exit 1 ;;
+esac

@@ -1,0 +1,6 @@
+#!/bin/bash
+# 卸载前：先停掉虚拟显示与推流进程
+set +e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+[ -x "$DIR/main" ] && bash "$DIR/main" stop
+exit 0

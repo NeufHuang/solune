@@ -1,0 +1,31 @@
+#!/bin/bash
+# 安装后：准备可写数据目录，复制 Home Assistant 刷新令牌（若宿主机已有），写默认资源主机。
+set +e
+VAR="${TRIM_PKGVAR:-/var/apps/solune/var}"
+mkdir -p "$VAR"
+LOG="$VAR/info.log"
+
+# 复用已有 HA 令牌（/opt/kiosk/ha_refresh_token 为手动部署时留下的）
+SRC=/opt/kiosk/ha_refresh_token
+if [ -f "$SRC" ] && [ ! -f "$VAR/ha_refresh_token" ]; then
+  cp "$SRC" "$VAR/ha_refresh_token"
+  chmod 600 "$VAR/ha_refresh_token"
+  echo "$(date '+%F %T') - copied HA token from $SRC" >> "$LOG"
+fi
+
+# 默认资源监控主机（自写 solagent，beszel 协议；未安装 solagent 时该卡显示离线）
+[ -f "$VAR/kiosk_hosts" ] || printf 'fnOS本机|http://127.0.0.1:61210\n' > "$VAR/kiosk_hosts"
+
+# 默认设备页隐藏清单（从内置 defaults 播种，用户可自行改）
+DEF="${TRIM_APPDEST:-/var/apps/solune/app}/server/defaults"
+if [ ! -f "$VAR/kiosk_hidden" ] && [ -f "$DEF/kiosk_hidden" ]; then
+  cp "$DEF/kiosk_hidden" "$VAR/kiosk_hidden"
+  echo "$(date '+%F %T') - seeded kiosk_hidden" >> "$LOG"
+fi
+
+# 属主对齐到包运行用户（避免 package 用户读不到 / 写不了）
+if command -v stat >/dev/null 2>&1; then
+  owner=$(stat -c '%u:%g' "$VAR" 2>/dev/null)
+  [ -n "$owner" ] && chown -R "$owner" "$VAR" 2>/dev/null
+fi
+exit 0

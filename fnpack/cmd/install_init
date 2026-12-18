@@ -1,0 +1,9 @@
+#!/bin/bash
+# 安装前：确保实体屏 X 会话与抓流/注入依赖（多数已自带）。失败不阻断。
+set +e
+command -v Xorg    >/dev/null 2>&1 || apt-get install -y xserver-xorg
+command -v xinit   >/dev/null 2>&1 || apt-get install -y xinit
+command -v openbox >/dev/null 2>&1 || apt-get install -y openbox
+command -v xdotool >/dev/null 2>&1 || apt-get install -y xdotool
+command -v ffmpeg  >/dev/null 2>&1 || apt-get install -y ffmpeg
+exit 0
