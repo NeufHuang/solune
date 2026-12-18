@@ -252,22 +252,32 @@ def _ws_ha_call(types):
             first_line = resp.split(b"\r\n")[0].decode(errors="replace")
             raise RuntimeError(f"ws handshake failed: {first_line}")
         
+        def _recv_exact(n):
+            """精确读满 n 字节（TCP recv 不保证一次到齐）"""
+            buf = b""
+            while len(buf) < n:
+                chunk = sock.recv(n - len(buf))
+                if not chunk:
+                    raise RuntimeError("ws connection closed mid-frame")
+                buf += chunk
+            return buf
+
         def recv_frame():
             """收完整帧，处理分片、ping、close"""
             payload = b""
             fin = False
             while not fin:
-                head1, head2 = struct.unpack("!BB", sock.recv(2))
+                head1, head2 = struct.unpack("!BB", _recv_exact(2))
                 fin = (head1 & 0x80) != 0
                 opcode = head1 & 0x0F
                 masked = (head2 & 0x80) != 0
                 length = head2 & 0x7F
                 if length == 126:
-                    length = struct.unpack("!H", sock.recv(2))[0]
+                    length = struct.unpack("!H", _recv_exact(2))[0]
                 elif length == 127:
-                    length = struct.unpack("!Q", sock.recv(8))[0]
-                mask = sock.recv(4) if masked else b""
-                data = sock.recv(length) if length > 0 else b""
+                    length = struct.unpack("!Q", _recv_exact(8))[0]
+                mask = _recv_exact(4) if masked else b""
+                data = _recv_exact(length) if length > 0 else b""
                 if masked:
                     data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
                 # 处理控制帧
