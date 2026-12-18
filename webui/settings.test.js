@@ -166,5 +166,66 @@ t('textToHosts 支持 beszel 行', () => {
   ]);
 });
 
+// ---- Task 3: groupByDevice 测试用例 ----
+t('groupByDevice 空 devices 全部进未关联设备组', () => {
+  const ents = [
+    { entity_id: 'light.a', name: 'A', device_id: 'dev1' },
+    { entity_id: 'switch.b', name: 'B', device_id: 'dev2' },
+  ];
+  const groups = S.groupByDevice(ents, []);
+  assert.strictEqual(groups.length, 1);
+  assert.strictEqual(groups[0].device_id, null);
+  assert.strictEqual(groups[0].name, '未关联设备');
+  assert.strictEqual(groups[0].ents.length, 2);
+  assert.strictEqual(groups[0].ents[0].entity_id, 'light.a');
+  assert.strictEqual(groups[0].ents[1].entity_id, 'switch.b');
+});
+
+t('groupByDevice 保序且实体对象引用不变', () => {
+  const ent1 = { entity_id: 'light.a', name: 'A', device_id: 'dev1' };
+  const ent2 = { entity_id: 'switch.b', name: 'B', device_id: 'dev2' };
+  const ent3 = { entity_id: 'sensor.c', name: 'C', device_id: 'dev1' };
+  const ents = [ent1, ent2, ent3];
+  const devices = [
+    { device_id: 'dev1', name: '设备1' },
+    { device_id: 'dev2', name: '设备2' },
+  ];
+  const groups = S.groupByDevice(ents, devices);
+  assert.strictEqual(groups.length, 3); // 设备1、设备2、未关联设备（这里没有）
+  assert.strictEqual(groups[0].device_id, 'dev1');
+  assert.strictEqual(groups[0].name, '设备1');
+  assert.strictEqual(groups[0].ents.length, 2);
+  assert.strictEqual(groups[0].ents[0], ent1); // 引用相同
+  assert.strictEqual(groups[0].ents[1], ent3); // 引用相同
+  assert.strictEqual(groups[1].device_id, 'dev2');
+  assert.strictEqual(groups[1].name, '设备2');
+  assert.strictEqual(groups[1].ents.length, 1);
+  assert.strictEqual(groups[1].ents[0], ent2); // 引用相同
+  assert.strictEqual(groups[2].device_id, null);
+  assert.strictEqual(groups[2].ents.length, 0);
+});
+
+t('groupByDevice 归属组名取 devices 映射', () => {
+  const ents = [
+    { entity_id: 'light.a', name: 'A', device_id: 'dev1' },
+    { entity_id: 'switch.b', name: 'B', device_id: 'dev3' }, // 不存在的device_id
+    { entity_id: 'sensor.c', name: 'C' }, // 无device_id
+  ];
+  const devices = [
+    { device_id: 'dev1', name: '客厅灯开关' },
+    { device_id: 'dev2', name: '空调' },
+  ];
+  const groups = S.groupByDevice(ents, devices);
+  assert.strictEqual(groups.length, 2);
+  assert.strictEqual(groups[0].device_id, 'dev1');
+  assert.strictEqual(groups[0].name, '客厅灯开关');
+  assert.strictEqual(groups[0].ents.length, 1);
+  assert.strictEqual(groups[1].device_id, null);
+  assert.strictEqual(groups[1].name, '未关联设备');
+  assert.strictEqual(groups[1].ents.length, 2); // dev3不存在 + 无device_id
+  assert.strictEqual(groups[1].ents[0].entity_id, 'switch.b');
+  assert.strictEqual(groups[1].ents[1].entity_id, 'sensor.c');
+});
+
 console.log(`== settings.js test: pass=${pass} fail=${fail} ==`);
 process.exit(fail === 0 ? 0 : 1);

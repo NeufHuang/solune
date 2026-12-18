@@ -127,6 +127,40 @@
     return out;
   }
 
+  // ---- Task 3: 按设备分组实体 ----
+  function groupByDevice(ents, devices) {
+    var devMap = {};
+    (devices || []).forEach(function (d) {
+      devMap[d.device_id] = {
+        device_id: d.device_id,
+        name: d.name,
+        ents: []
+      };
+    });
+    var ungrouped = {
+      device_id: null,
+      name: '未关联设备',
+      ents: []
+    };
+    (ents || []).forEach(function (ent) {
+      if (ent.device_id && devMap[ent.device_id]) {
+        devMap[ent.device_id].ents.push(ent);
+      } else {
+        ungrouped.ents.push(ent);
+      }
+    });
+    var groups = [];
+    // 按devices输入顺序输出设备组，过滤空组
+    (devices || []).forEach(function (d) {
+      var g = devMap[d.device_id];
+      if (g.ents.length > 0) {
+        groups.push(g);
+      }
+    });
+    groups.push(ungrouped);
+    return groups;
+  }
+
   return {
     PAGE_KEYS: PAGE_KEYS,
     sanitizePages: sanitizePages,
@@ -139,5 +173,6 @@
     deriveKind: deriveKind,
     bareAddr: bareAddr,
     composeUrl: composeUrl,
+    groupByDevice: groupByDevice,
   };
 });

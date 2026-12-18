@@ -241,10 +241,64 @@ def filter_entities(states):
                 continue
         elif dom not in TOGGLE_DOMAINS and dom != "climate":
             continue
-        out.append({"entity_id": eid, "name": attrs.get("friendly_name", eid),
-                    "domain": dom, "state": st})
+        ent = {"entity_id": eid, "name": attrs.get("friendly_name", eid),
+                "domain": dom, "state": st}
+        # 附加device_id（如果存在）
+        if "device_id" in attrs:
+            ent["device_id"] = attrs["device_id"]
+        out.append(ent)
     out.sort(key=lambda x: x["entity_id"])
     return out
+
+def ha_entity_registry():
+    """获取HA实体注册表（含device_id映射）"""
+    try:
+        at = ha_token()
+        req = urllib.request.Request(HA_URL + "/api/config/entity_registry",
+                                    headers={"Authorization": "Bearer " + at})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        raise RuntimeError("failed to get entity registry")
+
+def ha_devices():
+    """获取HA设备列表"""
+    try:
+        at = ha_token()
+        req = urllib.request.Request(HA_URL + "/api/config/device_registry",
+                                    headers={"Authorization": "Bearer " + at})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            devices = json.loads(r.read().decode())
+            # 简化格式：仅保留device_id和name
+            return [{"device_id": d["id"], "name": d["name_by_user"] or d["name"]} for d in devices]
+    except Exception:
+        raise RuntimeError("failed to get devices")
+
+def build_entities_payload():
+    """构造包含entities和devices的返回 payload"""
+    try:
+        states = ha_states()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    ents = filter_entities(states)
+    try:
+        devices = ha_devices()
+        # 从实体注册表补全device_id（HA states attributes不一定带device_id）
+        try:
+            registry = ha_entity_registry()
+            reg_map = {r["entity_id"]: r["device_id"] for r in registry if r.get("device_id")}
+            for ent in ents:
+                if ent["entity_id"] in reg_map:
+                    ent["device_id"] = reg_map[ent["entity_id"]]
+        except Exception:
+            # registry失败，忽略device_id补全
+            pass
+        return {"ok": True, "entities": ents, "devices": devices}
+    except Exception:
+        # devices/registry失败，返回空devices列表且实体不带device_id
+        for ent in ents:
+            ent.pop("device_id", None)
+        return {"ok": True, "entities": ents, "devices": []}
 
 # ---------------- Settings HTTP Handler（多端通用） ----------------
 SETTINGS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -313,7 +367,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
             if not self._loopback():
                 self._json(403, {"ok": False, "error": "local only"}); return
             try:
-                self._json(200, {"ok": True, "entities": filter_entities(ha_states())})
+                self._json(200, build_entities_payload())
             except Exception as e:
                 self._json(200, {"ok": False, "error": str(e)})
             return
