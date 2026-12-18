@@ -27,6 +27,7 @@
   - 农历：`src/lunar.rs`（内嵌查表算法，无第三方依赖；节气 + 节日）。
   - HA：`refresh_token` 换 `access_token`，REST 拉 `/api/states`、调 `/api/services/*`、`/api/template`（房间 area）。
   - 资源：按 hosts 行 scheme 分发——`http(s)://` 自写 solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）。
+  - 资源轮询：资源页可见时每 5 秒刷新，隐藏时降到 30 秒；切回资源页立即刷新。SSH 取数默认用 ControlMaster 复用连接，并为单次探测设置硬超时。
   - 配置热加载：`refresh_token` / hosts 文件 mtime 变化即自动重读，无需重启。
 - 运行环境：`Xorg + openbox + unclutter`，`WINIT_X11_SCALE_FACTOR=1`，systemd 服务 `solune-kiosk`。
 

@@ -8,7 +8,18 @@ use std::time::{Duration, Instant};
 
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
 pub const SSH_TIMEOUT: Duration = Duration::from_secs(5);
+pub const ACTIVE_POLL: Duration = Duration::from_secs(5);
+pub const IDLE_POLL: Duration = Duration::from_secs(30);
 const FAIL_THRESHOLD: u32 = 2;
+
+/// 资源页可见时 5s 刷新；隐藏时降到 30s，避免常驻无谓取数。
+pub fn poll_interval(resource_page_visible: bool) -> Duration {
+    if resource_page_visible {
+        ACTIVE_POLL
+    } else {
+        IDLE_POLL
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostSpec {
@@ -166,6 +177,20 @@ fn beszel_key_file() -> String {
     })
 }
 
+fn ssh_control_path() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("solune-resmon-ssh-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        dir.join("%C").to_string_lossy().into_owned()
+    })
+}
+
 fn http_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build())
@@ -190,6 +215,8 @@ fn fetch_beszel_ssh(addr: &str, timeout: Duration) -> Result<Value, ProbeError> 
         .arg(&key)
         .arg("-p")
         .arg(port)
+        .arg("-o")
+        .arg(format!("ControlPath={}", ssh_control_path()))
         .args([
             "-o",
             "BatchMode=yes",
@@ -203,6 +230,10 @@ fn fetch_beszel_ssh(addr: &str, timeout: Duration) -> Result<Value, ProbeError> 
             "ServerAliveInterval=1",
             "-o",
             "ServerAliveCountMax=2",
+            "-o",
+            "ControlMaster=auto",
+            "-o",
+            "ControlPersist=30",
         ])
         .arg(format!("solune@{}", host))
         .stdin(Stdio::null())
@@ -613,6 +644,12 @@ mod tests {
         assert_eq!(row_sig(&[a.clone()]), row_sig(&[b]));
         let c = parse_beszel("A", &json!({"info":{"cpu":99.4,"mp":32.1,"dp":37.4}}));
         assert_ne!(row_sig(&[a]), row_sig(&[c]));
+    }
+
+    #[test]
+    fn poll_interval_depends_on_page_visibility() {
+        assert_eq!(poll_interval(true), Duration::from_secs(5));
+        assert_eq!(poll_interval(false), Duration::from_secs(30));
     }
 
     /// 全链路：scheme 分发 → HTTP 取数 → beszel 解析 → ResRow（本地线程起 mock）

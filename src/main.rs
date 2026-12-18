@@ -1402,7 +1402,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 运行期配置（fnOS 设置页）：mtime 热读 + 自动轮播（触摸重置计时）
     let cfg_arc: Arc<Mutex<SoluneCfg>> = Arc::new(Mutex::new(load_cfg(&config_file())));
-    apply_cfg(&ui, &cfg_arc.lock().unwrap());
+    let initial_cfg = cfg_arc.lock().unwrap().clone();
+    apply_cfg(&ui, &initial_cfg);
+    let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
+        ui.get_page() == 2 && initial_cfg.pages.resources,
+    ));
     let last_touch: Arc<std::sync::atomic::AtomicI64> =
         Arc::new(std::sync::atomic::AtomicI64::new(Local::now().timestamp()));
 
@@ -1415,6 +1419,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let sun_clock = sun_arc.clone();
     let cfg_timer = cfg_arc.clone();
     let touch_timer = last_touch.clone();
+    let res_visible_timer = res_visible.clone();
     let mut last_cfg_m = mtime(&config_file());
     let mut last_rotate_ts = Local::now().timestamp();
     let timer = Timer::default();
@@ -1448,6 +1453,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_page(c.next_page(ui.get_page()));
                 last_rotate_ts = ts;
             }
+            res_visible_timer.store(
+                ui.get_page() == 2 && c.pages.resources,
+                std::sync::atomic::Ordering::Relaxed,
+            );
         }
     });
 
@@ -1677,12 +1686,13 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 资源轮询（含 hosts 热加载）
     let wh = ui.as_weak();
+    let res_visible_thread = res_visible.clone();
     std::thread::spawn(move || {
         let mut monitor = resmon::Monitor::new(resmon::load_hosts_from(&hosts_file()));
         let mut last_m = mtime(&hosts_file());
         let mut last_sig: Option<String> = None;
         loop {
-            let cycle_start = std::time::Instant::now();
+            let was_visible = res_visible_thread.load(std::sync::atomic::Ordering::Relaxed);
             let now_m = mtime(&hosts_file());
             if now_m != last_m {
                 monitor.set_hosts(resmon::load_hosts_from(&hosts_file()));
@@ -1717,10 +1727,21 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_resource_status_bad(status_bad);
                 }
             });
-            let period = Duration::from_secs(5);
-            let elapsed = cycle_start.elapsed();
-            if elapsed < period {
-                std::thread::sleep(period - elapsed);
+            // 页面隐藏时降频；休眠期间检测到切回资源页则提前唤醒立即刷新。
+            let period = resmon::poll_interval(was_visible);
+            let deadline = std::time::Instant::now() + period;
+            loop {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                let remain = deadline.saturating_duration_since(now);
+                std::thread::sleep(remain.min(Duration::from_millis(500)));
+                let now_visible =
+                    res_visible_thread.load(std::sync::atomic::Ordering::Relaxed);
+                if now_visible && !was_visible {
+                    break;
+                }
             }
         }
     });
