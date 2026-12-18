@@ -377,6 +377,17 @@ class Handler(core.SettingsHandler):
             t = q.get("t", ["tap"])[0]
             try: x = int(q.get("x",["0"])[0]); y = int(q.get("y",["0"])[0])
             except Exception: x = y = 0
+            if t == "wheel":
+                # 滚轮注入：s=步数，正=向下滚（click 5），负=向上滚（click 4）；无按下态，卡片上也能滚
+                try: n = int(q.get("s", ["0"])[0])
+                except Exception: n = 0
+                if n:
+                    cmd = []
+                    for _ in range(min(abs(n), 12)):
+                        cmd += ["click", "5" if n > 0 else "4"]
+                    xdo(cmd)
+                self._send(204, "text/plain", b"")
+                return
             if x >= 0 and y >= 0:
                 if t == "down": xdo(["mousemove", str(x), str(y), "mousedown", "1"])
                 elif t == "move": xdo(["mousemove", str(x), str(y)])
