@@ -31,6 +31,7 @@
   - 资源轮询：资源页可见时每 5 秒刷新，隐藏时降到 30 秒；切回资源页立即刷新。SSH 取数默认用 ControlMaster 复用连接，并为单次探测设置硬超时。
   - 配置热加载：`refresh_token` / hosts 文件 mtime 变化即自动重读，无需重启。
 - 运行环境：`Xorg + openbox + unclutter`，`WINIT_X11_SCALE_FACTOR=1`，systemd 服务 `solune-kiosk`。
+- 多端设置面：`webui/` 独立跨平台设置面（从 fnOS 内嵌页抽取，支持桌面版部署）。
 
 ## 构建（必须在目标环境的 Docker 内编译，避免 glibc 版本不兼容）
 ```bash

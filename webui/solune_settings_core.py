@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Solune Settings Core —— 多端通用设置面核心逻辑
+从 fnpack/app/server/mjpeg_ui.py 逐行抽取，逻辑完全不变
+"""
+import argparse, glob, json, math, os, subprocess, threading, time, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# ---------------- 运行期配置路径（导入前由调用方设置 env） ----------------
+CFG_FILE = os.environ.get("SOLUNE_CONFIG_FILE", "/var/apps/solune/var/solune.json")
+FAV_FILE = os.environ.get("SOLUNE_FAVORITES_FILE", "/var/apps/solune/var/kiosk_favorites")
+HID_FILE = os.environ.get("SOLUNE_HIDDEN_FILE", "/var/apps/solune/var/kiosk_hidden")
+HOSTS_FILE = os.environ.get("SOLUNE_HOSTS_FILE", "/var/apps/solune/var/kiosk_hosts")
+TOKEN_FILE = os.environ.get("SOLUNE_TOKEN_FILE", "/var/apps/solune/var/ha_refresh_token")
+HA_URL = os.environ.get("SOLUNE_HA_URL", "http://127.0.0.1:8123").rstrip("/")
+
+PAGE_KEYS = ("info", "devices", "resources", "life", "monitor")
+TOGGLE_DOMAINS = ("switch", "input_boolean", "fan", "humidifier", "media_player", "cover", "light")
+SENSOR_CLASSES = ("temperature", "humidity", "power", "energy", "battery", "illuminance",
+                  "carbon_dioxide", "pm25", "voltage", "current")
+ROTATIONS = (0, 90, 180, 270)
+
+def default_cfg():
+    return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
+            "rotation": 0, "brightness": 0, "auto_brightness": False}
+
+def sanitize_cfg(c):
+    """与 Rust 侧 SoluneCfg::sanitize 完全一致。"""
+    cfg = default_cfg()
+    if isinstance(c, dict):
+        pages = c.get("pages")
+        if isinstance(pages, dict):
+            for k in PAGE_KEYS:
+                cfg["pages"][k] = bool(pages.get(k, True))
+        try:
+            cfg["rotate_seconds"] = max(0, min(3600, int(c.get("rotate_seconds", 0))))
+        except Exception:
+            pass
+        try:
+            cfg["refresh_seconds"] = max(2, min(30, int(c.get("refresh_seconds", 4))))
+        except Exception:
+            pass
+        try:
+            r = int(c.get("rotation", 0))
+            if r in ROTATIONS:
+                cfg["rotation"] = r
+        except Exception:
+            pass
+        try:
+            cfg["brightness"] = max(0, min(100, int(c.get("brightness", 0))))
+        except Exception:
+            pass
+        cfg["auto_brightness"] = bool(c.get("auto_brightness", False))
+    if not any(cfg["pages"].values()):
+        cfg["pages"]["info"] = True  # 全关兜底，避免黑屏
+    return cfg
+
+def read_cfg():
+    try:
+        with open(CFG_FILE, "r", encoding="utf-8") as f:
+            return sanitize_cfg(json.load(f))
+    except Exception:
+        return default_cfg()
+
+def read_list(path):
+    out = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    out.append(line)
+    except Exception:
+        pass
+    return out
+
+def atomic_write(path, data):
+    d = os.path.dirname(path) or "."
+    tmp = os.path.join(d, ".%s.tmp" % os.path.basename(path))
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+def save_cfg(cfg, favorites, hidden):
+    atomic_write(CFG_FILE, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    atomic_write(FAV_FILE, "".join(e + "\n" for e in favorites))
+    atomic_write(HID_FILE, "".join(e + "\n" for e in hidden))
+
+# ---------------- 资源监控主机（与 Rust load_hosts 的 `名称|URL` 行格式一致） ----------------
+# URL 两种数据源（Glances 支持已移除，2026-12-18）：
+#   http(s)://（或旧写法 beszel+http://） → 自写 solagent，GET / 即回 beszel info JSON
+#   beszel+ssh://host:port               → beszel 官方 agent，ssh 直拉
+HOST_PREFIXES = ("http://", "https://", "beszel+http://", "beszel+ssh://")
+
+def derive_kind(u):
+    if u.startswith("beszel+ssh://"):
+        return "beszel_ssh"
+    if u.startswith("beszel+http://") or u.startswith("http://") or u.startswith("https://"):
+        return "agent"
+    return ""
+
+def valid_host_url(u):
+    """仅允许三种前缀，且不含 | / 空白 / 控制字符（避免 Rust 解析错位与 probe 越界）。"""
+    if not isinstance(u, str):
+        return False
+    if not u.startswith(HOST_PREFIXES):
+        return False
+    if len(u) > 2048:
+        return False
+    return not any(c in u for c in "|\r\n\t ") and not any(ord(c) < 32 for c in u)
+
+def valid_host_name(n):
+    if not isinstance(n, str):
+        return False
+    n = n.strip()
+    return bool(n) and len(n) <= 64 and not any(c in n for c in "|\r\n")
+
+def parse_hosts(text):
+    """读 `名称|URL` 行：跳 #/空，按第一个 | 分割，trim；非法行跳过。"""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "|" not in line:
+            continue
+        n, u = line.split("|", 1)
+        n, u = n.strip(), u.strip()
+        if valid_host_name(n) and valid_host_url(u):
+            out.append({"name": n, "url": u})
+    return out
+
+def sanitize_hosts(lst):
+    """校验 + 按 url 去重保序（与前端 settings.js sanitizeHosts 一致）。"""
+    out, seen = [], set()
+    for h in (lst or []):
+        if not isinstance(h, dict):
+            continue
+        n = h.get("name", "")
+        u = h.get("url", "")
+        n = n.strip() if isinstance(n, str) else ""
+        u = u.strip() if isinstance(u, str) else ""
+        if not valid_host_name(n) or not valid_host_url(u):
+            continue
+        if u in seen:
+            continue
+        seen.add(u)
+        out.append({"name": n, "url": u})
+    return out
+
+def read_hosts():
+    try:
+        with open(HOSTS_FILE, "r", encoding="utf-8") as f:
+            return parse_hosts(f.read())
+    except Exception:
+        return []
+
+def save_hosts(hosts):
+    atomic_write(HOSTS_FILE, "".join("%s|%s\n" % (h["name"], h["url"]) for h in hosts))
+
+BESZEL_KEY_FILE = os.environ.get("SOLUNE_BESZEL_KEY", "/var/apps/solune/var/beszel_agent_key")
+
+def _info_row(v):
+    """beszel CombinedData → 探测结果（与 Glances 分支同形状）。"""
+    i = (v or {}).get("info") or {}
+    return {"ok": True, "online": True,
+            "cpu": round(float(i.get("cpu") or 0), 1),
+            "mem": round(float(i.get("mp") or 0), 1),
+            "disk": round(float(i.get("dp") or 0), 1)}
+
+def probe_host(url):
+    """按 scheme 探测：agent(http/beszel+http)=GET / 解析 info；beszel+ssh=ssh 直拉。"""
+    if not valid_host_url(url):
+        return {"ok": False, "error": "bad url"}
+    kind = derive_kind(url)
+    try:
+        if kind == "beszel_ssh":
+            addr = url[len("beszel+ssh://"):].rstrip("/")
+            host, _, port = addr.rpartition(":")
+            if not host or not port.isdigit():
+                return {"ok": True, "online": False}
+            out = subprocess.run(
+                ["ssh", "-i", BESZEL_KEY_FILE, "-p", port,
+                 "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                 "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=4",
+                 "solune@" + host],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
+            if out.returncode != 0:
+                return {"ok": True, "online": False}
+            return _info_row(json.loads(out.stdout.decode("utf-8", "replace")))
+        # 自写 solagent（含旧 beszel+http:// 前缀）：GET 根路径即回 beszel JSON
+        http_url = url[len("beszel+"):] if url.startswith("beszel+") else url
+        req = urllib.request.Request(http_url)
+        with urllib.request.urlopen(req, timeout=4) as r:
+            return _info_row(json.loads(r.read().decode("utf-8", "replace")))
+    except Exception:
+        return {"ok": True, "online": False}
+
+# ---------------- HA 实体列表（设置页名单用） ----------------
+ha_at = {"token": ""}
+
+def ha_token():
+    if ha_at["token"]:
+        return ha_at["token"]
+    with open(TOKEN_FILE, "r", encoding="utf-8") as f:
+        rt = f.read().strip()
+    if not rt:
+        raise RuntimeError("empty refresh token")
+    body = urllib.parse.urlencode({
+        "grant_type": "refresh_token", "refresh_token": rt,
+        "client_id": HA_URL + "/",
+    }).encode()
+    req = urllib.request.Request(HA_URL + "/auth/token", data=body, method="POST")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        ha_at["token"] = json.loads(r.read().decode())["access_token"]
+    return ha_at["token"]
+
+def ha_states():
+    try:
+        return _ha_states_with(ha_token())
+    except Exception:
+        ha_at["token"] = ""  # token 失效，重换一次
+        return _ha_states_with(ha_token())
+
+def _ha_states_with(at):
+    req = urllib.request.Request(HA_URL + "/api/states",
+                                 headers={"Authorization": "Bearer " + at})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read().decode())
+
+def filter_entities(states):
+    out = []
+    for e in states:
+        eid = e.get("entity_id", "")
+        dom = eid.split(".", 1)[0]
+        st = e.get("state", "")
+        if st in ("unavailable", "unknown"):
+            continue
+        attrs = e.get("attributes", {})
+        if dom == "sensor":
+            if attrs.get("device_class") not in SENSOR_CLASSES:
+                continue
+        elif dom not in TOGGLE_DOMAINS and dom != "climate":
+            continue
+        out.append({"entity_id": eid, "name": attrs.get("friendly_name", eid),
+                    "domain": dom, "state": st})
+    out.sort(key=lambda x: x["entity_id"])
+    return out
+
+# ---------------- Settings HTTP Handler（多端通用） ----------------
+SETTINGS_DIR = os.path.dirname(os.path.abspath(__file__))
+
+def _read_asset(name):
+    """设置页静态资源（settings.html / settings.js 与本文件同目录）"""
+    with open(os.path.join(SETTINGS_DIR, name), "r", encoding="utf-8") as f:
+        return f.read()
+
+class SettingsHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def _send(self, code, ctype, body, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra:
+            for k, v in extra.items():
+                self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except Exception:
+            pass
+    def _json(self, code, obj):
+        self._send(code, "application/json; charset=utf-8",
+                   json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+    def _loopback(self):
+        if os.environ.get("SOLUNE_WEBUI_PUBLIC") == "1":
+            return True
+        return self.client_address[0] in ("127.0.0.1", "::1")
+
+    def mirror_html(self):
+        """宿主子类可覆盖该方法实现自定义 fallback 页面"""
+        self._json(404, {"ok": False, "error": "not found"})
+
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p.endswith("/ping") or p.endswith("/healthz"):
+            self._send(200, "text/plain", b"ok"); return
+        # ---- 管理面：默认仅限回环来源 ----
+        if p.endswith("/settings"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                body = _read_asset("settings.html").encode()
+            except OSError:
+                self._json(500, {"ok": False, "error": "settings.html missing"}); return
+            self._send(200, "text/html; charset=utf-8", body); return
+        if p.endswith("/settings.js"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                body = _read_asset("settings.js").encode()
+            except OSError:
+                self._json(404, {"ok": False, "error": "settings.js missing"}); return
+            self._send(200, "application/javascript; charset=utf-8", body); return
+        if p.endswith("/api/config"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            self._json(200, {"ok": True, "config": read_cfg(),
+                             "favorites": read_list(FAV_FILE),
+                             "hidden": read_list(HID_FILE)}); return
+        if p.endswith("/api/entities"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                self._json(200, {"ok": True, "entities": filter_entities(ha_states())})
+            except Exception as e:
+                self._json(200, {"ok": False, "error": str(e)})
+            return
+        if p.endswith("/api/hosts/test"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            url = (q.get("url", [""])[0]).strip()
+            self._json(200, probe_host(url)); return
+        if p.endswith("/api/hosts"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            hs = read_hosts()
+            for h in hs:
+                h["kind"] = derive_kind(h["url"])
+            self._json(200, {"ok": True, "hosts": hs}); return
+        # 其余路径走 mirror_html 回调
+        self.mirror_html()
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path.endswith("/api/config"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n) if n > 0 else b""
+                data = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json(400, {"ok": False, "error": "bad json"}); return
+            if not isinstance(data, dict):
+                self._json(400, {"ok": False, "error": "bad body"}); return
+            cfg = sanitize_cfg(data.get("config") if isinstance(data.get("config"), dict) else {})
+            favs = [str(x) for x in (data.get("favorites") or []) if str(x).strip()]
+            hids = [str(x) for x in (data.get("hidden") or []) if str(x).strip()]
+            try:
+                save_cfg(cfg, favs, hids)
+            except Exception as e:
+                self._json(500, {"ok": False, "error": str(e)}); return
+            self._json(200, {"ok": True}); return
+        if u.path.endswith("/api/hosts"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n) if n > 0 else b""
+                data = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json(400, {"ok": False, "error": "bad json"}); return
+            if not isinstance(data, dict):
+                self._json(400, {"ok": False, "error": "bad body"}); return
+            hosts = sanitize_hosts(data.get("hosts") if isinstance(data.get("hosts"), list) else [])
+            try:
+                save_hosts(hosts)
+            except Exception as e:
+                self._json(500, {"ok": False, "error": str(e)}); return
+            self._json(200, {"ok": True, "hosts": hosts}); return
+        # 其余路径走 mirror_html 回调
+        self.mirror_html()
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+def make_server(bind, port):
+    return Server((bind, port), SettingsHandler)

@@ -1,0 +1,143 @@
+// settings.js — 昼夕 Solune 设置页纯逻辑（浏览器与 node 测试共用）
+// 浏览器端由 index.html <script src> 引入；node 端 require 后跑单测。
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) { module.exports = factory(); }
+  else { root.SoluneSettings = factory(); }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  var PAGE_KEYS = ['info', 'devices', 'resources', 'life', 'monitor'];
+
+  // 配置页开关：缺失键默认 true；全关时强制 info（与 Rust sanitize 一致）
+  function sanitizePages(p) {
+    var out = {};
+    var anyOn = false;
+    PAGE_KEYS.forEach(function (k) {
+      out[k] = (p && typeof p[k] === 'boolean') ? p[k] : (p ? p[k] !== false : true);
+      out[k] = !!out[k];
+      if (out[k]) anyOn = true;
+    });
+    if (!anyOn) out.info = true;
+    return out;
+  }
+
+  // 用磁盘 favorites/hidden 初始化实体勾选状态。
+  // 关键：隐藏实体初始为 show=false，置顶实体 fav=true —— 未交互的实体也能被 save 原样带回。
+  function initEntState(ents, favorites, hidden) {
+    var favSet = {}, hidSet = {}, st = {};
+    (favorites || []).forEach(function (e) { favSet[e] = true; });
+    (hidden || []).forEach(function (e) { hidSet[e] = true; });
+    (ents || []).forEach(function (e) {
+      var eid = e.entity_id;
+      st[eid] = { show: !hidSet[eid], fav: !!favSet[eid] };
+    });
+    return st;
+  }
+
+  // 汇总保存名单：
+  // - 当前实体列表里的：按 entState（用户改动或磁盘初始值）
+  // - 不在当前实体列表里的磁盘条目（离线/被过滤设备）：原样保留，避免误删
+  function collectLists(ents, entState, diskFav, diskHid) {
+    var fav = [], hid = [], listed = {};
+    (ents || []).forEach(function (e) {
+      var eid = e.entity_id;
+      listed[eid] = true;
+      var s = entState[eid];
+      if (!s) return; // 理论不可达：initEntState 已覆盖全部实体
+      if (s.fav) fav.push(eid);
+      if (!s.show) hid.push(eid);
+    });
+    (diskFav || []).forEach(function (e) { if (!listed[e] && fav.indexOf(e) < 0) fav.push(e); });
+    (diskHid || []).forEach(function (e) { if (!listed[e] && hid.indexOf(e) < 0) hid.push(e); });
+    return { favorites: fav, hidden: hid };
+  }
+
+  // ---- 资源监控主机（与后端 mjpeg_ui.py sanitize_hosts 规则一致）----
+  // 两种数据源（Glances 已移除，2026-12-18）：
+  //   http(s)://（含旧 beszel+http://） → 自写 solagent；beszel+ssh://host:port → beszel 官方 agent
+  function deriveKind(u) {
+    if (typeof u !== 'string') return '';
+    if (u.indexOf('beszel+ssh://') === 0) return 'beszel_ssh';
+    if (u.indexOf('beszel+http://') === 0) return 'agent';
+    if (u.indexOf('http://') === 0 || u.indexOf('https://') === 0) return 'agent';
+    return '';
+  }
+  // 编辑框显示的裸地址：agent 去 beszel+ 兼容前缀；beszel_ssh 去整个 scheme
+  function bareAddr(u) {
+    var k = deriveKind(u);
+    if (k === 'agent') return u.indexOf('beszel+') === 0 ? u.slice('beszel+'.length) : u;
+    if (k === 'beszel_ssh') return u.slice('beszel+ssh://'.length);
+    return '';
+  }
+  function composeUrl(kind, bare) {
+    bare = String(bare || '').trim();
+    if (kind === 'beszel_ssh') return 'beszel+ssh://' + bare;
+    return bare; // agent：http(s):// 原样（beszel+http 旧前缀被规范化）
+  }
+  function validHostUrl(u) {
+    if (typeof u !== 'string') return false;
+    if (!(u.indexOf('http://') === 0 || u.indexOf('https://') === 0 ||
+          u.indexOf('beszel+http://') === 0 || u.indexOf('beszel+ssh://') === 0)) return false;
+    if (u.length > 2048) return false;
+    if (/[|\r\n\t ]/.test(u)) return false;
+    for (var i = 0; i < u.length; i++) { if (u.charCodeAt(i) < 32) return false; }
+    return true;
+  }
+  function validHostName(n) {
+    if (typeof n !== 'string') return false;
+    n = n.trim();
+    return !!n && n.length <= 64 && !/[|\r\n]/.test(n);
+  }
+  // 返回错误文案或 null（合法）
+  function validateHost(h) {
+    var n = (h && typeof h.name === 'string') ? h.name.trim() : '';
+    var u = (h && typeof h.url === 'string') ? h.url.trim() : '';
+    if (!n) return '名称不能为空';
+    if (!validHostName(n)) return '名称不能含 | 或换行（≤64字）';
+    if (!u) return '地址不能为空';
+    if (!validHostUrl(u)) return '地址须为 http(s)://（自写Agent）或 beszel+ssh://host:port（Beszel官方），且不含空格/|';
+    return null;
+  }
+  // 校验 + 按 url 去重保序
+  function sanitizeHosts(lst) {
+    var out = [], seen = {};
+    (lst || []).forEach(function (h) {
+      if (!h || typeof h !== 'object') return;
+      var n = (typeof h.name === 'string') ? h.name.trim() : '';
+      var u = (typeof h.url === 'string') ? h.url.trim() : '';
+      if (!validHostName(n) || !validHostUrl(u)) return;
+      if (seen[u]) return;
+      seen[u] = true;
+      out.push({ name: n, url: u });
+    });
+    return out;
+  }
+  function hostsToText(lst) {
+    return (lst || []).map(function (h) { return h.name + '|' + h.url; }).join('\n') + ((lst && lst.length) ? '\n' : '');
+  }
+  function textToHosts(text) {
+    var out = [];
+    String(text || '').split('\n').forEach(function (line) {
+      line = line.trim();
+      if (!line || line.charAt(0) === '#') return;
+      var i = line.indexOf('|');
+      if (i < 0) return;
+      var n = line.slice(0, i).trim(), u = line.slice(i + 1).trim();
+      if (validHostName(n) && validHostUrl(u)) out.push({ name: n, url: u });
+    });
+    return out;
+  }
+
+  return {
+    PAGE_KEYS: PAGE_KEYS,
+    sanitizePages: sanitizePages,
+    initEntState: initEntState,
+    collectLists: collectLists,
+    validateHost: validateHost,
+    sanitizeHosts: sanitizeHosts,
+    hostsToText: hostsToText,
+    textToHosts: textToHosts,
+    deriveKind: deriveKind,
+    bareAddr: bareAddr,
+    composeUrl: composeUrl,
+  };
+});
