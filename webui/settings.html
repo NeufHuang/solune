@@ -84,7 +84,7 @@ button.add{background:#2b6cb8;color:#fff;border:none;border-radius:8px;padding:7
 /* 右栏 */
 #right{flex:1;min-width:0;border-left:1px solid var(--line);display:flex;flex-direction:column;padding:10px 12px}
 #right .pane{flex:1;display:flex;flex-direction:column;min-height:0;margin-bottom:0}
-#pv{flex:1;border:1px solid var(--line);border-radius:10px;background:#0b1020;display:block;width:100%;object-fit:contain}
+#pv{flex:1;border:1px solid var(--line);border-radius:10px;background:#0b1020;display:block;width:100%;object-fit:contain;touch-action:none;user-select:none;-webkit-user-drag:none;cursor:grab}
 #plink{margin-top:10px;font-size:12px;color:var(--ac);text-decoration:none}
 input[type=range]{flex:1}
 </style></head>
@@ -179,6 +179,7 @@ input[type=range]{flex:1}
 <aside id="right">
   <div class="pane">
     <h3>实时预览（实体屏）</h3>
+    <div class="sub">预览可操作：轻点=点击实体屏，按住拖动=滚动页面（拖动时画面自动提速）</div>
     <img id="pv" alt="预览">
     <a id="plink" href="./" target="_blank">打开完整镜像 ↗</a>
   </div>
@@ -416,7 +417,50 @@ input[type=range]{flex:1}
   document.getElementById('save').addEventListener('click', save);
 
   var pv = document.getElementById('pv');
-  setInterval(function(){ pv.src = ROOT + 'frame.jpg?t=' + Date.now(); }, 2000);
+  var pvTimer = null;
+  function pvTick(){ pv.src = ROOT + 'frame.jpg?t=' + Date.now(); }
+  function pvFast(on){
+    if(pvTimer) clearInterval(pvTimer);
+    pvTimer = setInterval(pvTick, on ? 500 : 2000);
+  }
+  pvTimer = setInterval(pvTick, 2000);
+  // ---- 预览输入注入：轻点=click，按住拖动=滚动（fnOS 端 /input 经 xdotool 回灌） ----
+  function pvInput(t, x, y){
+    fetch(ROOT + 'input?t=' + t + '&x=' + Math.round(x) + '&y=' + Math.round(y), {method:'POST'}).catch(function(){});
+  }
+  (function(){
+    var sx=0, sy=0, lx=0, ly=0, lt=0, st=0, moved=false, downId=null;
+    function pt(e){
+      var r = pv.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * pv.naturalWidth / r.width,
+               y: (e.clientY - r.top) * pv.naturalHeight / r.height };
+    }
+    pv.addEventListener('pointerdown', function(e){
+      if(!pv.naturalWidth || downId !== null) return;
+      downId = e.pointerId; pv.setPointerCapture(downId);
+      var p = pt(e); sx = lx = p.x; sy = ly = p.y;
+      st = Date.now(); lt = 0; moved = false;
+      pv.style.cursor = 'grabbing';
+      pvInput('down', p.x, p.y);
+      pvFast(true);
+      e.preventDefault();
+    });
+    pv.addEventListener('pointermove', function(e){
+      if(downId === null || e.pointerId !== downId) return;
+      var p = pt(e), dx = p.x - sx, dy = p.y - sy;
+      if(!moved && dx*dx + dy*dy > 64) moved = true;
+      var now = Date.now();
+      if(now - lt >= 60){ lt = now; lx = p.x; ly = p.y; pvInput('move', p.x, p.y); }
+    });
+    function finish(e){
+      if(downId === null || e.pointerId !== downId) return;
+      downId = null; pv.style.cursor = 'grab'; pvFast(false);
+      if(!moved && Date.now() - st < 500) pvInput('tap', lx, ly);
+      else pvInput('up', lx, ly);
+    }
+    pv.addEventListener('pointerup', finish);
+    pv.addEventListener('pointercancel', finish);
+  })();
   var brEl = document.getElementById('brightness');
   brEl.addEventListener('input', function(){
     document.getElementById('brightnessVal').textContent = brEl.value + '%';
