@@ -4,97 +4,173 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>昼夕 Solune · 设置</title>
 <style>
-:root{--bg:#0e1424;--pane:#151d31;--line:#263252;--tx:#e8eefb;--dim:#93a5c4;--ac:#6cb2ff}
-html,body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,"Noto Sans CJK SC",sans-serif}
-.wrap{display:flex;gap:16px;padding:16px;max-width:1280px;margin:0 auto}
-.left{flex:1.2;min-width:0}
-.right{flex:1;min-width:0}
-h1{font-size:20px;margin:0 0 2px} .sub{color:var(--dim);font-size:12px;margin-bottom:14px}
-.pane{background:var(--pane);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
-.pane h3{margin:0 0 10px;font-size:15px}
-label.row{display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer}
-select,input[type=text]{background:#0b1020;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
-.ent{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px dashed var(--line)}
+:root{
+  --bg:#0b1020;--rail:#10182b;--pane:#ffffff0b;--line:#ffffff14;
+  --tx:#e5edfa;--dim:#8191aa;--ac:#6dd6ff;--ac-soft:#6dd6ff22;--ac-line:#6dd6ff4d;--ac-tx:#8ee4ff;
+  --ok:#5ee6b1;--bad:#ff7b85;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,"Noto Sans CJK SC",sans-serif}
+body{display:flex;flex-direction:column;overflow:hidden}
+/* 固定顶栏 */
+#topbar{height:44px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 14px;
+  background:#0e1626;border-bottom:1px solid var(--line)}
+#topbar .brand{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:600}
+#topbar .brand .logo{width:24px;height:24px;border-radius:7px;flex:0 0 auto;
+  background:linear-gradient(135deg,#ffd27d 0%,#ff9a70 52%,#79dcff 100%)}
+#topbar .note{margin-left:auto;color:var(--dim);font-size:12px}
+#save{background:var(--ac);color:#061521;border:none;border-radius:8px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer;flex:0 0 auto}
+#save:hover{filter:brightness(1.08)}
+#saveTip{color:var(--ok);font-size:12px;min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 左栏页签 */
+#row{flex:1;display:flex;min-height:0}
+#rail{width:168px;flex:0 0 auto;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;gap:6px;transition:width .15s}
+#rail.collapsed{padding:14px 8px}
+.tab{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:10px;border:1px solid transparent;color:#8b98b2;cursor:pointer;font-size:14px;background:none;text-align:left;width:100%}
+#rail.collapsed .tab{justify-content:center;padding:10px 0}
+#rail.collapsed .tab .txt{display:none}
+.tab .ico{width:16px;height:16px;border-radius:5px;background:#ffffff10;display:inline-block;flex:0 0 auto}
+.tab:hover{color:#b7c4dc}
+.tab.active{background:var(--ac-soft);border-color:var(--ac-line);color:var(--ac-tx)}
+.tab.active .ico{background:var(--ac);opacity:.9}
+#rail .spacer{flex:1 1 auto}
+#collapseBtn{background:none;border:none;color:var(--dim);cursor:pointer;
+  padding:9px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+#collapseBtn:hover{background:#ffffff10;color:#b7c4dc}
+#collapseBtn svg{width:16px;height:16px;transition:transform .15s}
+#rail.collapsed #collapseBtn svg{transform:rotate(180deg)}
+/* 中栏（默认窄宽、可拖拽，余下空间让给右侧预览渲染） */
+#mid{flex:0 0 auto;width:400px;min-width:0;display:flex;flex-direction:column}
+/* 拖拽手柄：左|中 与 中|右 分界 */
+.grip{flex:0 0 7px;cursor:col-resize;background:transparent;transition:background .1s}
+.grip:hover,.grip.on{background:#6dd6ff3d}
+#content{flex:1;overflow-y:auto;padding:10px 12px}
+.pane{background:var(--pane);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.pane h3{margin:0 0 10px;font-size:14px;color:#c7d3e6;font-weight:600}
+.sub{color:var(--dim);font-size:12px;margin-bottom:8px}
+label.row{display:flex;align-items:center;gap:8px;padding:5px 0;cursor:pointer}
+select,input[type=text],input[type=search],textarea{background:#0b1020;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px}
+textarea{width:100%;min-height:70px;resize:vertical}
+/* 设备列表 */
+.ent{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px dashed var(--line)}
+.ent:last-child{border-bottom:none}
 .ent .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ent .id{color:var(--dim);font-size:11px}
-.star{cursor:pointer;border:none;background:none;color:#e8b65a;font-size:16px;padding:0 4px}
-button{background:#2b6cb8;color:#fff;border:none;border-radius:8px;padding:9px 22px;font-size:14px;cursor:pointer}
-button:hover{filter:brightness(1.1)}
-#saveTip{color:#7ee08a;margin-left:10px;font-size:12px}
-.pv img{width:100%;border-radius:10px;border:1px solid var(--line);background:#0b1020;display:block}
-.pv a{color:var(--ac);font-size:12px;text-decoration:none}
-textarea{width:100%;min-height:70px;background:#0b1020;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+.ent .id{color:var(--dim);font-size:11px;flex:0 0 auto;max-width:42%;overflow:hidden;text-overflow:ellipsis}
+.star{cursor:pointer;border:none;background:none;color:#e8b65a;font-size:15px;padding:0 2px;background:none}
+/* 主机行两行 */
+.host{border-bottom:1px dashed var(--line);padding:8px 0}
+.host:last-child{border-bottom:none}
+.host .l1,.host .l2{display:flex;gap:8px;align-items:center}
+.host .l2{margin-top:6px}
+.host input.url{flex:1;min-width:0}
+.tip{color:var(--dim);font-size:11px;flex:0 0 auto}
+.tip.ok{color:var(--ok)}.tip.bad{color:var(--bad)}
+button.ghost{background:#2b3a5c;color:#dbe6f7;border:none;border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer}
+button.danger{background:#542631;color:#ffb3b9;border:none;border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer}
+button.add{background:#2b6cb8;color:#fff;border:none;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;margin-top:10px}
+/* 右栏 */
+#right{flex:1;min-width:0;border-left:1px solid var(--line);display:flex;flex-direction:column;padding:10px 12px}
+#right .pane{flex:1;display:flex;flex-direction:column;min-height:0;margin-bottom:0}
+#pv{flex:1;border:1px solid var(--line);border-radius:10px;background:#0b1020;display:block;width:100%;object-fit:contain}
+#plink{margin-top:10px;font-size:12px;color:var(--ac);text-decoration:none}
+input[type=range]{flex:1}
 </style></head>
 <body>
-<div class="wrap">
- <div class="left">
-  <h1>昼夕 Solune · 设置</h1>
-  <div class="sub">改动保存后 1–4 秒内在实体屏生效，无需重启</div>
+<header id="topbar">
+  <div class="brand"><span class="logo"></span><span class="bname">昼夕 · 设置</span></div>
+  <span class="note">改动保存后 1–4 秒实体屏生效，无需重启</span>
+  <span id="saveTip"></span>
+  <button id="save">保存</button>
+</header>
+<div id="row">
+<nav id="rail">
+  <button class="tab active" data-t="pages" title="页面编排"><span class="ico"></span><span class="txt">页面编排</span></button>
+  <button class="tab" data-t="screen" title="屏幕"><span class="ico"></span><span class="txt">屏幕</span></button>
+  <button class="tab" data-t="hosts" title="资源主机"><span class="ico"></span><span class="txt">资源主机</span></button>
+  <button class="tab" data-t="devices" title="设备名单"><span class="ico"></span><span class="txt">设备名单</span></button>
+  <div class="spacer"></div>
+  <button id="collapseBtn" type="button" title="收起 / 展开">
+    <svg viewBox="0 0 16 16"><path d="M10 3 L5 8 L10 13" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+</nav>
+<div class="grip" id="gL" title="拖拽调宽 · 双击恢复默认"></div>
 
-  <div class="pane"><h3>页面编排</h3>
-   <label class="row"><input type="checkbox" id="p_info"> 信息页（时钟/天气/农历）</label>
-   <label class="row"><input type="checkbox" id="p_devices"> 设备页</label>
-   <label class="row"><input type="checkbox" id="p_resources"> 资源页</label>
-   <label class="row"><input type="checkbox" id="p_life"> 生活页</label>
-   <label class="row"><input type="checkbox" id="p_monitor"> 监控页</label>
-   <label class="row">自动轮播
-    <select id="rotate">
-     <option value="0">不轮播</option><option value="10">10 秒</option>
-     <option value="15">15 秒</option><option value="30">30 秒</option>
-     <option value="60">60 秒</option>
-    </select>
-   </label>
-   <label class="row">HA 刷新间隔
-    <select id="refresh">
-     <option value="2">2 秒</option><option value="3">3 秒</option>
-     <option value="4">4 秒</option><option value="5">5 秒</option>
-     <option value="8">8 秒</option><option value="10">10 秒</option>
-     <option value="15">15 秒</option><option value="30">30 秒</option>
-    </select>
-   </label>
-  </div>
+<main id="mid"><div id="content">
 
-  <div class="pane"><h3>屏幕</h3>
-   <label class="row">旋转
-    <select id="rotation">
-     <option value="0">0°（正常）</option>
-     <option value="90">90°</option>
-     <option value="180">180°</option>
-     <option value="270">270°</option>
-    </select>
-   </label>
-   <label class="row">亮度
-    <input type="range" id="brightness" min="1" max="100" step="1" style="flex:1">
-    <span id="brightnessVal" style="width:3em;text-align:right">--</span>
-   </label>
-   <label class="row"><input type="checkbox" id="auto_brightness"> 自动亮度（光线传感器）</label>
-  </div>
-
-  <div class="pane"><h3>资源监控主机（类型 + 名称 + 地址）</h3>
-   <div class="sub" style="margin-bottom:8px">类型二选一：自写Agent（轻量 ~1MB，http://IP:61210，安装见 agent/install_solagent.sh）或 Beszel官方（ssh://IP:端口，需放私钥）。保存后实体屏资源页 1–5 秒内生效。</div>
-   <div id="hosts"></div>
-   <div style="margin-top:8px"><button id="addHost" type="button" style="padding:6px 14px;font-size:13px">+ 添加主机</button></div>
-  </div>
-
-  <div class="pane"><h3>设备名单（勾选=显示，★=置顶）</h3>
-   <div id="ents"><div class="sub">正在从 Home Assistant 读取实体…</div></div>
-   <div id="fallback" style="display:none">
-    <div class="sub">HA 不可达，改用手填（每行一个 entity_id）：</div>
-    <div class="sub">置顶：</div><textarea id="fav_text"></textarea>
-    <div class="sub">隐藏：</div><textarea id="hid_text"></textarea>
+  <section id="t-pages" class="tabpane">
+   <div class="pane"><h3>页面编排</h3>
+    <label class="row"><input type="checkbox" id="p_info"> 信息页（时钟/天气/农历）</label>
+    <label class="row"><input type="checkbox" id="p_devices"> 设备页</label>
+    <label class="row"><input type="checkbox" id="p_resources"> 资源页</label>
+    <label class="row"><input type="checkbox" id="p_life"> 生活页</label>
+    <label class="row"><input type="checkbox" id="p_monitor"> 监控页</label>
+    <label class="row">自动轮播
+     <select id="rotate">
+      <option value="0">不轮播</option><option value="10">10 秒</option>
+      <option value="15">15 秒</option><option value="30">30 秒</option>
+      <option value="60">60 秒</option>
+     </select>
+    </label>
+    <label class="row">HA 刷新间隔
+     <select id="refresh">
+      <option value="2">2 秒</option><option value="3">3 秒</option>
+      <option value="4">4 秒</option><option value="5">5 秒</option>
+      <option value="8">8 秒</option><option value="10">10 秒</option>
+      <option value="15">15 秒</option><option value="30">30 秒</option>
+     </select>
+    </label>
    </div>
-  </div>
+  </section>
 
-  <button id="save">保存</button><span id="saveTip"></span>
- </div>
+  <section id="t-screen" class="tabpane" hidden>
+   <div class="pane"><h3>屏幕</h3>
+    <label class="row">旋转
+     <select id="rotation">
+      <option value="0">0°（正常）</option>
+      <option value="90">90°</option>
+      <option value="180">180°</option>
+      <option value="270">270°</option>
+     </select>
+    </label>
+    <label class="row">亮度
+     <input type="range" id="brightness" min="1" max="100" step="1" style="flex:1">
+     <span id="brightnessVal" style="width:3em;text-align:right">--</span>
+    </label>
+    <label class="row"><input type="checkbox" id="auto_brightness"> 自动亮度（光线传感器）</label>
+   </div>
+  </section>
 
- <div class="right pv">
-  <div class="pane"><h3>实时预览（实体屏）</h3>
-   <img id="pv" alt="预览">
-   <div style="margin-top:8px"><a href="./" target="_blank">打开完整镜像 ↗</a></div>
+  <section id="t-hosts" class="tabpane" hidden>
+   <div class="pane"><h3>资源监控主机</h3>
+    <div class="sub">类型二选一：自写Agent（轻量 ~1MB，http://IP:61210，安装见 agent/install_solagent.sh）或 Beszel官方（ssh://IP:端口，需放私钥）。保存后实体屏资源页 1–5 秒内生效。</div>
+    <div id="hosts"></div>
+    <div style="margin-top:8px"><button id="addHost" type="button" class="add">+ 添加主机</button></div>
+   </div>
+  </section>
+
+  <section id="t-devices" class="tabpane" hidden>
+   <div class="pane"><h3>设备名单（勾选=显示，★=置顶）</h3>
+    <div id="ents"><div class="sub">正在从 Home Assistant 读取实体…</div></div>
+    <div id="fallback" style="display:none">
+     <div class="sub">HA 不可达，改用手填（每行一个 entity_id）：</div>
+     <div class="sub">置顶：</div><textarea id="fav_text"></textarea>
+     <div class="sub">隐藏：</div><textarea id="hid_text"></textarea>
+    </div>
+   </div>
+  </section>
+
+</div></main>
+<div class="grip" id="gR" title="拖拽调宽 · 双击恢复默认"></div>
+
+<aside id="right">
+  <div class="pane">
+    <h3>实时预览（实体屏）</h3>
+    <img id="pv" alt="预览">
+    <a id="plink" href="./" target="_blank">打开完整镜像 ↗</a>
   </div>
- </div>
+</aside>
 </div>
+
 <script src="settings.js"></script>
 <script>
 (function(){
@@ -168,41 +244,45 @@ textarea{width:100%;min-height:70px;background:#0b1020;color:var(--tx);border:1p
   function renderHosts(){
     var box = document.getElementById('hosts'); box.innerHTML = '';
     hostRows.forEach(function(h, idx){
-      var row = document.createElement('div'); row.className = 'ent';
+      var row = document.createElement('div'); row.className = 'host';
+      var l1 = document.createElement('div'); l1.className = 'l1';
+      var l2 = document.createElement('div'); l2.className = 'l2';
+      
       var nm = document.createElement('input'); nm.type='text'; nm.value=h.name; nm.placeholder='名称';
-      nm.style.width='6.5em'; nm.style.flex='0 0 auto';
+      nm.style.width='8em'; nm.style.flex='0 0 auto';
       nm.oninput = function(){ hostRows[idx].name = nm.value; };
       var kind = document.createElement('select'); kind.style.flex='0 0 auto';
       KIND_OPTS.forEach(function(o){
         var op = document.createElement('option'); op.value=o[0]; op.textContent=o[1]; kind.appendChild(op);
       });
       kind.value = h.kind || 'agent';
-      var url = document.createElement('input'); url.type='text'; url.value=h.bare; url.placeholder = PH[kind.value];
-      url.style.flex='1'; url.style.minWidth='0';
+      var del = document.createElement('button'); del.type='button'; del.className='danger'; del.textContent='删除';
+      del.onclick = function(){ hostRows.splice(idx,1); renderHosts(); };
+      l1.appendChild(nm); l1.appendChild(kind); l1.appendChild(del);
+      
+      var url = document.createElement('input'); url.type='text'; url.className='url'; url.value=h.bare; url.placeholder = PH[kind.value];
       url.oninput = function(){ hostRows[idx].bare = url.value; };
       kind.onchange = function(){
         hostRows[idx].kind = kind.value; url.placeholder = PH[kind.value];
         // ssh 模式的 host:port 与 agent 模式的 http url 互不通用，切换时清空
         hostRows[idx].bare = ''; url.value = '';
       };
-      var test = document.createElement('button'); test.type='button'; test.textContent='测试';
-      test.style.cssText='padding:4px 10px;font-size:12px;background:#3a4a6b';
-      var tip = document.createElement('span'); tip.className='id'; tip.style.flex='0 0 auto'; tip.textContent='';
+      var test = document.createElement('button'); test.type='button'; test.className='ghost'; test.textContent='测试';
+      var tip = document.createElement('span'); tip.className='tip'; tip.textContent='';
       test.onclick = function(){
         var u = S.composeUrl(kind.value, url.value.trim());
         var err = S.validateHost({name:(hostRows[idx].name||'').trim()||'x', url:u});
-        if(err){ tip.textContent='✗ '+err; tip.style.color='#ff9aa2'; return; }
-        tip.textContent='…'; tip.style.color='';
+        if(err){ tip.textContent='✗ '+err; tip.className='tip bad'; return; }
+        tip.textContent='…'; tip.className='tip';
         apiGET('api/hosts/test?url='+encodeURIComponent(u)).then(function(d){
-          if(d && d.ok && d.online){ tip.textContent='✓ 在线 CPU'+(d.cpu!=null?d.cpu+'%':''); tip.style.color='#7ee08a'; }
-          else if(d && d.ok){ tip.textContent='✗ 离线'; tip.style.color='#ff9aa2'; }
-          else { tip.textContent='✗ '+((d&&d.error)||'失败'); tip.style.color='#ff9aa2'; }
-        }).catch(function(){ tip.textContent='✗ 失败'; tip.style.color='#ff9aa2'; });
+          if(d && d.ok && d.online){ tip.textContent='✓ 在线 CPU'+(d.cpu!=null?d.cpu+'%':''); tip.className='tip ok'; }
+          else if(d && d.ok){ tip.textContent='✗ 离线'; tip.className='tip bad'; }
+          else { tip.textContent='✗ '+((d&&d.error)||'失败'); tip.className='tip bad'; }
+        }).catch(function(){ tip.textContent='✗ 失败'; tip.className='tip bad'; });
       };
-      var del = document.createElement('button'); del.type='button'; del.textContent='删除';
-      del.style.cssText='padding:4px 10px;font-size:12px;background:#7a3b46';
-      del.onclick = function(){ hostRows.splice(idx,1); renderHosts(); };
-      row.appendChild(nm); row.appendChild(kind); row.appendChild(url); row.appendChild(test); row.appendChild(tip); row.appendChild(del);
+      l2.appendChild(url); l2.appendChild(test); l2.appendChild(tip);
+      
+      row.appendChild(l1); row.appendChild(l2);
       box.appendChild(row);
     });
     if(!hostRows.length){ box.innerHTML = '<div class="sub">暂无主机，点「+ 添加主机」（留空保存则回退默认 fnOS本机）</div>'; }
@@ -273,6 +353,47 @@ textarea{width:100%;min-height:70px;background:#0b1020;color:var(--tx);border:1p
   brEl.addEventListener('input', function(){
     document.getElementById('brightnessVal').textContent = brEl.value + '%';
   });
+  
+  // ---- 页签切换 ----
+  document.querySelectorAll('.tab').forEach(function(b){
+    b.onclick=function(){
+      document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});
+      var t=b.dataset.t;
+      document.querySelectorAll('.tabpane').forEach(function(p){p.hidden=(p.id!=='t-'+t)});
+    };
+  });
+  
+  // ---- 折叠 ----
+  var railW=168, midW=400;
+  var rail=document.getElementById('rail');
+  document.getElementById('collapseBtn').onclick=function(){
+    var c=!rail.classList.contains('collapsed');
+    rail.classList.toggle('collapsed',c);
+    rail.style.width=c?'56px':railW+'px';
+  };
+  // ---- 拖拽调宽（左栏 56–260 / 中栏 300–700，双击恢复默认） ----
+  function gripDrag(el, target, min, max, dflt){
+    var sx=0, sw=0;
+    function down(e){ sx=e.clientX; sw=target.getBoundingClientRect().width;
+      el.classList.add('on'); document.body.style.userSelect='none';
+      el.setPointerCapture(e.pointerId); e.preventDefault(); }
+    function move(e){ if(!el.classList.contains('on')) return;
+      var w=Math.max(min,Math.min(max,Math.round(sw+e.clientX-sx)));
+      target.style.width=w+'px';
+      if(target===rail){ railW=w;
+        var c=rail.classList.contains('collapsed');
+        if(c&&w>70){ rail.classList.remove('collapsed'); }
+        else if(!c&&w<=56){ rail.classList.add('collapsed'); }
+      } else midW=w; }
+    function up(){ el.classList.remove('on'); document.body.style.userSelect=''; }
+    el.addEventListener('pointerdown',down);
+    el.addEventListener('pointermove',move);
+    el.addEventListener('pointerup',up);
+    el.addEventListener('dblclick',function(){ target.style.width=dflt+'px';
+      if(target===rail) railW=dflt; else midW=dflt; });
+  }
+  gripDrag(document.getElementById('gL'), rail, 56, 260, 168);
+  gripDrag(document.getElementById('gR'), document.getElementById('mid'), 300, 700, 400);
 
   // 先读配置（拿磁盘名单），再读实体列表（用名单初始化勾选）——串行避免竞态
   // 主机区独立加载（不依赖 HA），HA 不可达时仍可管理资源主机
