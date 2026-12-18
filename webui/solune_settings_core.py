@@ -540,6 +540,10 @@ class SettingsHandler(BaseHTTPRequestHandler):
         # 其余路径走 mirror_html 回调
         self.mirror_html()
 
+    def on_config_saved(self, old_cfg, new_cfg):
+        """保存后钩子：有本地显示效果的平台覆盖（fnOS 应用旋转/背光）；无屏平台保持 no-op"""
+        pass
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         if u.path.endswith("/api/config"):
@@ -554,12 +558,14 @@ class SettingsHandler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 self._json(400, {"ok": False, "error": "bad body"}); return
             cfg = sanitize_cfg(data.get("config") if isinstance(data.get("config"), dict) else {})
+            old = read_cfg()
             favs = [str(x) for x in (data.get("favorites") or []) if str(x).strip()]
             hids = [str(x) for x in (data.get("hidden") or []) if str(x).strip()]
             try:
                 save_cfg(cfg, favs, hids)
             except Exception as e:
                 self._json(500, {"ok": False, "error": str(e)}); return
+            self.on_config_saved(old, cfg)
             self._json(200, {"ok": True}); return
         if u.path.endswith("/api/hosts"):
             if not self._loopback():
