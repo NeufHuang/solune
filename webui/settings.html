@@ -179,7 +179,7 @@ input[type=range]{flex:1}
 <aside id="right">
   <div class="pane">
     <h3>实时预览（实体屏）</h3>
-    <div class="sub">预览可操作：轻点=点击实体屏，按住拖动=滚动页面（拖动时画面自动提速）</div>
+    <div class="sub">预览可操作：轻点=点击实体屏，按住拖动=滚动页面（任意位置起手，拖动时画面自动提速）</div>
     <img id="pv" alt="预览">
     <a id="plink" href="./" target="_blank">打开完整镜像 ↗</a>
   </div>
@@ -424,12 +424,13 @@ input[type=range]{flex:1}
     pvTimer = setInterval(pvTick, on ? 500 : 2000);
   }
   pvTimer = setInterval(pvTick, 2000);
-  // ---- 预览输入注入：轻点=click，按住拖动=滚动（fnOS 端 /input 经 xdotool 回灌） ----
-  function pvInput(t, x, y){
-    fetch(ROOT + 'input?t=' + t + '&x=' + Math.round(x) + '&y=' + Math.round(y), {method:'POST'}).catch(function(){});
+  // ---- 预览输入注入：轻点=点击卡片/按钮；按住拖动=滚轮步进滚动（任意位置起手，卡片上也能滚，不误触开关） ----
+  function pvInput(t, x, y, s){
+    fetch(ROOT + 'input?t=' + t + (x != null ? '&x=' + Math.round(x) + '&y=' + Math.round(y) : '') + (s ? '&s=' + s : ''), {method:'POST'}).catch(function(){});
   }
   (function(){
-    var sx=0, sy=0, lx=0, ly=0, lt=0, st=0, moved=false, downId=null;
+    var sx=0, sy=0, ly=0, st=0, moved=false, downId=null;
+    var STEP = 40;   // 屏幕坐标每 40px 折 1 格滚轮
     function pt(e){
       var r = pv.getBoundingClientRect();
       return { x: (e.clientX - r.left) * pv.naturalWidth / r.width,
@@ -438,25 +439,25 @@ input[type=range]{flex:1}
     pv.addEventListener('pointerdown', function(e){
       if(!pv.naturalWidth || downId !== null) return;
       downId = e.pointerId; pv.setPointerCapture(downId);
-      var p = pt(e); sx = lx = p.x; sy = ly = p.y;
-      st = Date.now(); lt = 0; moved = false;
+      var p = pt(e); sx = p.x; sy = ly = p.y;
+      st = Date.now(); moved = false;
       pv.style.cursor = 'grabbing';
-      pvInput('down', p.x, p.y);
       pvFast(true);
       e.preventDefault();
     });
     pv.addEventListener('pointermove', function(e){
       if(downId === null || e.pointerId !== downId) return;
-      var p = pt(e), dx = p.x - sx, dy = p.y - sy;
-      if(!moved && dx*dx + dy*dy > 64) moved = true;
-      var now = Date.now();
-      if(now - lt >= 60){ lt = now; lx = p.x; ly = p.y; pvInput('move', p.x, p.y); }
+      var p = pt(e), dy = p.y - ly;
+      if(!moved && (Math.abs(p.x - sx) > 8 || Math.abs(p.y - sy) > 8)) moved = true;
+      if(Math.abs(dy) >= STEP){
+        pvInput('wheel', null, null, Math.round(-dy / STEP));  // 手指上移(dy<0)=内容下滚(s>0)
+        ly = p.y;
+      }
     });
     function finish(e){
       if(downId === null || e.pointerId !== downId) return;
       downId = null; pv.style.cursor = 'grab'; pvFast(false);
-      if(!moved && Date.now() - st < 500) pvInput('tap', lx, ly);
-      else pvInput('up', lx, ly);
+      if(!moved && Date.now() - st < 600) pvInput('tap', sx, sy);
     }
     pv.addEventListener('pointerup', finish);
     pv.addEventListener('pointercancel', finish);
