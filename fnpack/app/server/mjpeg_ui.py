@@ -361,6 +361,16 @@ class Handler(core.SettingsHandler):
             self._send(200, "image/jpeg", j); return
         super().do_GET()
 
+    def on_config_saved(self, old_cfg, new_cfg):
+        """保存后把显示变更应用到实体屏（恢复旧版内联行为）"""
+        try:
+            if new_cfg["rotation"] != old_cfg["rotation"]:
+                apply_rotation(new_cfg["rotation"])
+            if new_cfg["brightness"] > 0 and new_cfg["brightness"] != old_cfg["brightness"]:
+                apply_brightness(new_cfg["brightness"])
+        except Exception:
+            pass
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path.endswith("/input"):
