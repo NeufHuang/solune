@@ -10,6 +10,7 @@
 - 系统资源监控统一走 **Beszel 协议**（每台主机独立选择，见 `agent/` 与设置页「资源监控主机」）；Glances 支持已于 2026-12-18 移除：
   - **自写 solagent**（默认，`agent/solagent.rs`，Rust 纯 std 单文件）：Beszel 协议 JSON，驻留 PSS **约 0.7MB**、CPU 近 0（明显低于原 Glances）；
   - **Beszel 官方 agent**（beszel+ssh 直拉，免 hub，~19MB，带 GPU/SMART 全量采集）。
+  - `solagent` 默认只统计物理网卡（无物理网卡时回退全部非 lo 接口）；部分 amdgpu 的 `gpu_busy_percent` 读数失真，可设 `SOLAGENT_NO_GPU=1` 关闭 GPU 采集。
 
 ## 功能
 - **信息页**：大时钟、天气（温度/体感/风/日出日落、空气质量 AQI/PM2.5、逐小时、未来几天、本周日历条）、**农历/节气/节日**、**室内外温湿度对照**、今日日程/待办摘要；背景随日出日落做**昼夜主题渐变**。

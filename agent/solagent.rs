@@ -7,10 +7,11 @@
 // bat state: 1=empty 2=full 3=charging 4=discharging 5=idle）。
 // 采集: /proc/stat /proc/meminfo /proc/loadavg /proc/net/dev /proc/uptime
 //       /proc/mounts+statvfs /sys/class/hwmon /sys/class/power_supply /sys/class/drm
+// 环境变量: SOLAGENT_NO_GPU=1 关闭 GPU 采集（部分 amdgpu 的 gpu_busy_percent 读数失真）
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -84,15 +85,34 @@ fn disk_max_percent() -> f64 {
     max
 }
 
-fn net_times() -> HashMap<String, (u64, u64)> {
+fn parse_net_dev(text: &str) -> HashMap<String, (u64, u64)> {
     let mut m = HashMap::new();
-    for l in read("/proc/net/dev").lines().skip(2) {
+    for l in text.lines().skip(2) {
         if let Some((iface, rest)) = l.split_once(':') {
             let f: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
             if f.len() >= 9 { m.insert(iface.trim().to_string(), (f[0], f[8])); }
         }
     }
     m
+}
+
+/// 优先只留物理网卡，避免 bridge/veth/bond 等与底层端口重复计数；
+/// 没有物理网卡（如容器/虚拟网络命名空间）时回退全部非 lo 接口。
+fn filter_net_ifaces(
+    all: HashMap<String, (u64, u64)>,
+    is_physical: impl Fn(&str) -> bool,
+) -> HashMap<String, (u64, u64)> {
+    let has_physical = all.keys().any(|n| n != "lo" && is_physical(n));
+    all.into_iter()
+        .filter(|(n, _)| n != "lo" && (!has_physical || is_physical(n)))
+        .collect()
+}
+
+fn net_times() -> HashMap<String, (u64, u64)> {
+    let all = parse_net_dev(&read("/proc/net/dev"));
+    filter_net_ifaces(all, |n| {
+        std::path::Path::new(&format!("/sys/class/net/{}/device", n)).exists()
+    })
 }
 
 /// 全网卡速率和 B/s（除 lo），= beszel BandwidthBytes 语义
@@ -163,6 +183,16 @@ fn gpu_pct() -> Option<f64> {
     None
 }
 
+fn gpu_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("SOLAGENT_NO_GPU").as_deref(),
+            Ok("1") | Ok("true") | Ok("yes")
+        )
+    })
+}
+
 fn loadavg() -> [f64; 3] {
     let f: Vec<f64> = read("/proc/loadavg").split_whitespace().take(3)
         .filter_map(|x| x.parse().ok()).collect();
@@ -181,7 +211,9 @@ fn build_info(cpu: f64, bb: f64) -> String {
         "{{\"cpu\":{:.1},\"mp\":{:.1},\"dp\":{:.1},\"la\":[{:.2},{:.2},{:.2}],\"bb\":{:.0},\"u\":{},\"v\":\"{}\"",
         cpu, mem_percent(), disk_max_percent(), la[0], la[1], la[2], bb, uptime_s(), VERSION);
     if let Some(t) = dash_temp() { s.push_str(&format!(",\"dt\":{:.1}", t)); }
-    if let Some(g) = gpu_pct() { s.push_str(&format!(",\"g\":{:.1}", g)); }
+    if gpu_enabled() {
+        if let Some(g) = gpu_pct() { s.push_str(&format!(",\"g\":{:.1}", g)); }
+    }
     if let Some((cap, st)) = battery() { s.push_str(&format!(",\"bat\":[{},{}]", cap, st)); }
     s.push('}'); // 闭合 info 对象（外层 format 再包 {"info": ...}）
     format!("{{\"info\":{}}}", s)
@@ -233,5 +265,53 @@ fn main() {
                 let _ = st.write_all(resp.as_bytes());
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_pct_computes_delta() {
+        assert!((cpu_pct((100, 80), (200, 160)) - 20.0).abs() < 0.01);
+        assert_eq!(cpu_pct((100, 80), (100, 80)), 0.0);
+    }
+
+    #[test]
+    fn parse_net_dev_reads_rx_tx() {
+        let txt = "Inter-|   Receive                                                |  Transmit\n\
+             face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n\
+                eth0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0\n\
+                  lo: 500 5 0 0 0 0 0 0 600 6 0 0 0 0 0 0\n";
+        let m = parse_net_dev(txt);
+        assert_eq!(m.get("eth0"), Some(&(1000, 2000)));
+        assert_eq!(m.get("lo"), Some(&(500, 600)));
+    }
+
+    #[test]
+    fn filter_net_ifaces_prefers_physical() {
+        let mut all = HashMap::new();
+        all.insert("eth0".to_string(), (1, 2));
+        all.insert("br0".to_string(), (3, 4));
+        all.insert("lo".to_string(), (5, 6));
+        let filtered = filter_net_ifaces(all.clone(), |n| n == "eth0");
+        assert_eq!(filtered.len(), 1);
+        assert!(filtered.contains_key("eth0"));
+        let fallback = filter_net_ifaces(all, |_| false);
+        assert_eq!(fallback.len(), 2);
+        assert!(!fallback.contains_key("lo"));
+    }
+
+    #[test]
+    fn net_rate_ignores_loopback_and_wraps_delta() {
+        let mut prev = HashMap::new();
+        prev.insert("eth0".to_string(), (1000, 2000));
+        prev.insert("lo".to_string(), (100, 200));
+        let mut cur = HashMap::new();
+        cur.insert("eth0".to_string(), (2024, 3000));
+        cur.insert("lo".to_string(), (9999, 9999));
+        let rate = net_rate(&prev, &cur, 1.0);
+        assert!((rate - 2024.0).abs() < 0.01);
     }
 }
