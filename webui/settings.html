@@ -268,6 +268,10 @@ input[type=range]{flex:1}
 
   <section id="t-devices" class="tabpane" hidden>
    <div class="pane"><h3>设备名单（勾选=显示，★=置顶）</h3>
+    <label class="row">HA 地址
+     <input type="text" id="haUrl" style="flex:1;min-width:0" placeholder="http://127.0.0.1:8123">
+    </label>
+    <div class="sub">Home Assistant 地址（实体名单与控制的数据来源），保存后 1–4 秒生效并自动刷新设备列表。</div>
     <div id="devHead"><input id="devSearch" type="search" placeholder="搜索设备 / 实体…"><span id="devCount">0 台设备 · 实体 0 · 置顶 0</span></div>
     <div id="ents"><div class="sub">正在从 Home Assistant 读取实体…</div></div>
     <div id="fallback" style="display:none">
@@ -563,6 +567,8 @@ input[type=range]{flex:1}
       if(!d || !d.ok) return;
       diskFav = d.favorites || []; diskHid = d.hidden || [];
       var c = d.config;
+      var haEl = document.getElementById('haUrl');
+      if (haEl) haEl.value = String(c.ha_url || 'http://127.0.0.1:8123');
       S.PAGE_KEYS.forEach(function(k){
         var el = document.getElementById('p_'+k); if(el) el.checked = !!c.pages[k];
       });
@@ -669,6 +675,10 @@ input[type=range]{flex:1}
       if(d && d.ok && d.entities){
         ents = d.entities;
         devices = d.devices || [];
+        var entsBox = document.getElementById('ents');
+        if (entsBox) entsBox.style.display = '';
+        var fbBox = document.getElementById('fallback');
+        if (fbBox) fbBox.style.display = 'none';
         renderIndoorSelects();
         // 绑定搜索事件
         document.getElementById('devSearch').oninput = function(e){
@@ -783,6 +793,7 @@ input[type=range]{flex:1}
                            resolution: document.getElementById('resolution').value || '',
                            weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
                            home_cols: homeCols, home_rows: homeRows,
+                           ha_url: ((document.getElementById('haUrl') || {}).value || '').trim(),
                            info_panel: (document.getElementById('infoPanel') || {}).value || 'switches',
                            info_panel_interval: (function(){
                              var v = parseInt((document.getElementById('panelInterval') || {}).value, 10);
@@ -812,7 +823,7 @@ input[type=range]{flex:1}
     }
     apiPOST('api/config', body).then(function(d){
       var cfgOk = !!(d && d.ok);
-      if (cfgOk) { diskFav = body.favorites; diskHid = body.hidden; }
+      if (cfgOk) { diskFav = body.favorites; diskHid = body.hidden; loadEnts(); }
       // 串行保存主机（独立端点，不破坏 config↔Rust 字段一致性）
       return apiPOST('api/hosts', { hosts: collectHosts() }).then(function(h){
         var tip = document.getElementById('saveTip');

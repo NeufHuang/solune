@@ -62,6 +62,46 @@ fn config_file() -> String {
     )
 }
 
+/// 默认 HA 地址：优先 SOLUNE_HA_URL，其次内置的默认值。
+fn default_ha_url() -> String {
+    let env = std::env::var("SOLUNE_HA_URL").ok().unwrap_or_default();
+    let cleaned = clean_ha_url_value(&env);
+    if !cleaned.is_empty() {
+        cleaned
+    } else {
+        HA.to_string()
+    }
+}
+
+/// 去掉尾部斜杠并校验 http(s) 地址；非法返回空串。
+fn clean_ha_url_value(raw: &str) -> String {
+    let t = raw.trim().trim_end_matches('/');
+    if t.is_empty() || t.len() > 255 || t.chars().any(|c| c.is_whitespace() || c == '?' || c == '#') {
+        return String::new();
+    }
+    let rest = if let Some(r) = t.strip_prefix("http://") {
+        r
+    } else if let Some(r) = t.strip_prefix("https://") {
+        r
+    } else {
+        return String::new();
+    };
+    let host = rest.split('/').next().unwrap_or("");
+    if host.is_empty() {
+        return String::new();
+    }
+    t.to_string()
+}
+
+fn clean_ha_url(raw: &str) -> String {
+    let cleaned = clean_ha_url_value(raw);
+    if cleaned.is_empty() {
+        default_ha_url()
+    } else {
+        cleaned
+    }
+}
+
 // ---------------- 运行期配置（fnOS 设置页写入，mtime 热读） ----------------
 #[derive(Clone, serde::Deserialize)]
 #[serde(default)]
@@ -101,6 +141,7 @@ struct SoluneCfg {
     photo_interval: u64,
     indoor_temp_entity: String,
     indoor_humidity_entity: String,
+    ha_url: String,
     countdowns: Vec<CountdownItem>,
     weather_city: String,
     weather_lat: f64,
@@ -121,6 +162,7 @@ impl Default for SoluneCfg {
             photo_interval: 15,
             indoor_temp_entity: String::new(),
             indoor_humidity_entity: String::new(),
+            ha_url: default_ha_url(),
             countdowns: Vec::new(),
             weather_city: DEFAULT_WEATHER_CITY.to_string(),
             weather_lat: DEFAULT_LAT,
@@ -136,6 +178,7 @@ impl SoluneCfg {
         {
             self.pages.info = true;
         }
+        self.ha_url = clean_ha_url(&self.ha_url);
         self.rotate_seconds = self.rotate_seconds.clamp(0, 3600);
         self.refresh_seconds = self.refresh_seconds.clamp(2, 30);
         self.home_switches = std::mem::take(&mut self.home_switches)
@@ -621,13 +664,14 @@ mod provider {
 struct HaClient {
     rt: String,
     at: String,
+    base: String,
 }
 impl HaClient {
-    fn new(rt: String) -> Self {
-        HaClient { rt, at: String::new() }
+    fn new(rt: String, base: String) -> Self {
+        HaClient { rt, at: String::new(), base }
     }
     fn mint(&mut self) -> Result<(), String> {
-        let v: serde_json::Value = ureq::post(&format!("{HA}/auth/token"))
+        let v: serde_json::Value = ureq::post(&format!("{}/auth/token", self.base))
             .timeout(Duration::from_secs(10))
             .send_form(&[
                 ("grant_type", "refresh_token"),
@@ -647,7 +691,7 @@ impl HaClient {
         if self.at.is_empty() {
             self.mint()?;
         }
-        let url = format!("{HA}/api/states");
+        let url = format!("{}/api/states", self.base);
         let get = |at: &str| {
             ureq::get(url.as_str())
                 .timeout(Duration::from_secs(10))
@@ -677,7 +721,7 @@ impl HaClient {
         if self.at.is_empty() {
             self.mint()?;
         }
-        let url = format!("{HA}/api/services/{domain}/{service}");
+        let url = format!("{}/api/services/{domain}/{service}", self.base);
         let send = |at: &str| {
             ureq::post(url.as_str())
                 .timeout(Duration::from_secs(10))
@@ -726,7 +770,7 @@ impl HaClient {
         if self.at.is_empty() {
             let _ = self.mint();
         }
-        let url = format!("{HA}{path_q}");
+        let url = format!("{}{path_q}", self.base);
         let send = |at: &str| {
             ureq::post(&url)
                 .timeout(Duration::from_secs(8))
@@ -750,7 +794,7 @@ impl HaClient {
         if self.at.is_empty() {
             let _ = self.mint();
         }
-        let url = format!("{HA}{path_q}");
+        let url = format!("{}{path_q}", self.base);
         let send = |at: &str| {
             ureq::post(&url)
                 .timeout(Duration::from_secs(8))
@@ -2076,6 +2120,9 @@ fn main() -> Result<(), slint::PlatformError> {
             &HashMap::new(),
         ))));
     }
+    // HA 客户端 + 设备映射（地址来自配置，设置页可改）
+    let rt = std::fs::read_to_string(token_file()).unwrap_or_default().trim().to_string();
+    let client = Arc::new(Mutex::new(HaClient::new(rt, initial_cfg.ha_url.clone())));
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
     ));
@@ -2097,6 +2144,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let wk = ui.as_weak();
     let sun_clock = sun_arc.clone();
     let cfg_timer = cfg_arc.clone();
+    let client_timer = client.clone();
     let touch_timer = last_touch.clone();
     let res_visible_timer = res_visible.clone();
     let photos_visible_timer = photos_visible.clone();
@@ -2128,6 +2176,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         last_weather_loc = loc;
                         clear_weather(&ui);
                         let _ = weather_tx_timer.send(loc);
+                    }
+                    // HA 地址变化：切换客户端 base 并清空 access token，下次轮询重新 mint
+                    {
+                        let mut cl = client_timer.lock().unwrap();
+                        if cl.base != c.ha_url {
+                            cl.base = c.ha_url.clone();
+                            cl.at.clear();
+                        }
                     }
                     *cfg_timer.lock().unwrap() = c;
                 }
@@ -2415,9 +2471,6 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // HA 客户端 + 设备映射
-    let rt = std::fs::read_to_string(token_file()).unwrap_or_default().trim().to_string();
-    let client = Arc::new(Mutex::new(HaClient::new(rt)));
     let mapping: Arc<Mutex<Mapping>> = Arc::new(Mutex::new(Vec::new()));
     // 时间块迷你播放条当前控制实体（由 HA 轮询线程更新）
     let now_eid: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
@@ -2439,7 +2492,19 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut last_dev_sig: Option<String> = None;
         let mut last_home_sig: Option<String> = None;
         let mut last_np_vol: Option<f32> = None;
+        let mut last_ha_url = String::new();
         loop {
+            // HA 地址变化：清空区域/状态缓存，立即按新地址重新加载
+            let cur_ha_url = { cfg_dev.lock().unwrap().ha_url.clone() };
+            if cur_ha_url != last_ha_url {
+                last_ha_url = cur_ha_url;
+                last_area_ts = 0;
+                areas.clear();
+                last_events.clear();
+                last_dev_sig = None;
+                last_home_sig = None;
+                last_np_vol = None;
+            }
             // token 热加载
             let now_m = mtime(&token_file());
             if now_m != last_tok_mtime {
@@ -2966,10 +3031,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut pairs: Vec<(String, String)> = Vec::new();
             {
                 let mut cl = client_cam.lock().unwrap();
+                let base = cl.base.clone();
                 for (i, e) in cams.iter().enumerate() {
                     let eid = e["entity_id"].as_str().unwrap_or("");
                     let name = e["attributes"]["friendly_name"].as_str().unwrap_or(eid).to_string();
-                    if let Some(bytes) = cl.get_bytes(&format!("{HA}/api/camera_proxy/{eid}")) {
+                    if let Some(bytes) = cl.get_bytes(&format!("{base}/api/camera_proxy/{eid}")) {
                         let path = format!("/tmp/kiosk_cam_{}.jpg", i);
                         if std::fs::write(&path, &bytes).is_ok() {
                             pairs.push((name, path));
@@ -3337,6 +3403,25 @@ mod tests {
         // 演示实体/不可用实体不作为自动候选；手动选无效则无室内显示
         assert!(pick_indoor(&states, &metas, "sensor.demo_temp", "").is_none());
         assert!(pick_indoor(&states, &metas, "sensor.bad_temp", "").is_none());
+    }
+
+    #[test]
+    fn cfg_ha_url_sanitize_and_fallback() {
+        let p = tmp_cfg("ha_url", Some(r#"{"ha_url":" http://192.0.2.20:8123/ "}"#));
+        let c = load_cfg(&p);
+        assert_eq!(c.ha_url, "http://192.0.2.20:8123");
+        let p2 = tmp_cfg("ha_url_bad", Some(r#"{"ha_url":"ftp://x"}"#));
+        let c2 = load_cfg(&p2);
+        assert_eq!(c2.ha_url, default_ha_url());
+        let p3 = tmp_cfg("ha_url_missing", Some(r#"{}"#));
+        let c3 = load_cfg(&p3);
+        assert_eq!(c3.ha_url, default_ha_url());
+        let p4 = tmp_cfg("ha_url_q", Some(r#"{"ha_url":"http://x:8123/api?x=1"}"#));
+        let c4 = load_cfg(&p4);
+        assert_eq!(c4.ha_url, default_ha_url());
+        for f in [p, p2, p3, p4] {
+            let _ = std::fs::remove_file(f);
+        }
     }
 
     #[test]

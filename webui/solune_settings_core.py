@@ -12,6 +12,8 @@ HID_FILE = os.environ.get("SOLUNE_HIDDEN_FILE", "/var/apps/solune/var/kiosk_hidd
 HOSTS_FILE = os.environ.get("SOLUNE_HOSTS_FILE", "/var/apps/solune/var/kiosk_hosts")
 TOKEN_FILE = os.environ.get("SOLUNE_TOKEN_FILE", "/var/apps/solune/var/ha_refresh_token")
 HA_URL = os.environ.get("SOLUNE_HA_URL", "http://127.0.0.1:8123").rstrip("/")
+# client_id 与 HA 地址解耦：保持与已签发刷新令牌时的 client_id 一致
+HA_CLIENT_ID = os.environ.get("SOLUNE_HA_CLIENT_ID", "http://127.0.0.1:8123/")
 
 PAGE_KEYS = ("info", "devices", "resources", "life", "monitor", "photos")
 TOGGLE_DOMAINS = ("switch", "input_boolean", "fan", "humidifier", "media_player", "cover", "light")
@@ -27,6 +29,7 @@ def default_cfg():
             "photo_dir": "", "photo_interval": 15,
             "indoor_temp_entity": "", "indoor_humidity_entity": "",
             "countdowns": [],
+            "ha_url": HA_URL,
             "weather_city": "广州", "weather_lat": 23.1294, "weather_lon": 113.2644}
 
 def valid_resolution(s):
@@ -42,10 +45,23 @@ def valid_resolution(s):
     w, h = int(parts[0]), int(parts[1])
     return 1 <= w <= 16384 and 1 <= h <= 16384
 
+def clean_ha_url(v):
+    """HA 地址：trim、去尾部斜杠、仅允许 http(s)，非法回退默认地址。"""
+    if not isinstance(v, str):
+        return HA_URL
+    t = v.strip().rstrip("/")
+    if (0 < len(t) <= 255 and (t.startswith("http://") or t.startswith("https://"))
+            and not any(ch.isspace() or ch in "?#" for ch in t)):
+        rest = t.split("://", 1)[1]
+        if rest.split("/", 1)[0]:
+            return t
+    return HA_URL
+
 def sanitize_cfg(c):
     """与 Rust 侧 SoluneCfg::sanitize 完全一致。"""
     cfg = default_cfg()
     if isinstance(c, dict):
+        cfg["ha_url"] = clean_ha_url(c.get("ha_url", ""))
         pages = c.get("pages")
         if isinstance(pages, dict):
             for k in PAGE_KEYS:
@@ -289,10 +305,20 @@ def probe_host(url):
         return {"ok": True, "online": False}
 
 # ---------------- HA 实体列表（设置页名单用） ----------------
-ha_at = {"token": ""}
+ha_at = {"token": "", "base": ""}
+
+def ha_base():
+    try:
+        u = read_cfg().get("ha_url")
+        if isinstance(u, str) and u:
+            return u.rstrip("/")
+    except Exception:
+        pass
+    return HA_URL
 
 def ha_token():
-    if ha_at["token"]:
+    base = ha_base()
+    if ha_at["token"] and ha_at.get("base") == base:
         return ha_at["token"]
     with open(TOKEN_FILE, "r", encoding="utf-8") as f:
         rt = f.read().strip()
@@ -300,11 +326,12 @@ def ha_token():
         raise RuntimeError("empty refresh token")
     body = urllib.parse.urlencode({
         "grant_type": "refresh_token", "refresh_token": rt,
-        "client_id": HA_URL + "/",
+        "client_id": HA_CLIENT_ID,
     }).encode()
-    req = urllib.request.Request(HA_URL + "/auth/token", data=body, method="POST")
+    req = urllib.request.Request(base + "/auth/token", data=body, method="POST")
     with urllib.request.urlopen(req, timeout=5) as r:
         ha_at["token"] = json.loads(r.read().decode())["access_token"]
+    ha_at["base"] = base
     return ha_at["token"]
 
 def _ws_ha_call(types):
@@ -312,7 +339,7 @@ def _ws_ha_call(types):
     types = [t for t in types if t is not None]
     if not types:
         return []
-    url = urllib.parse.urlparse(HA_URL)
+    url = urllib.parse.urlparse(ha_base())
     host = url.hostname
     port = url.port or (443 if url.scheme == "https" else 80)
     path = "/api/websocket"
@@ -467,7 +494,7 @@ def ha_states():
         return _ha_states_with(ha_token())
 
 def _ha_states_with(at):
-    req = urllib.request.Request(HA_URL + "/api/states",
+    req = urllib.request.Request(ha_base() + "/api/states",
                                  headers={"Authorization": "Bearer " + at})
     with urllib.request.urlopen(req, timeout=8) as r:
         return json.loads(r.read().decode())
@@ -501,7 +528,7 @@ def ha_entity_registry():
     """获取HA实体注册表（含device_id映射）"""
     try:
         at = ha_token()
-        req = urllib.request.Request(HA_URL + "/api/config/entity_registry",
+        req = urllib.request.Request(ha_base() + "/api/config/entity_registry",
                                     headers={"Authorization": "Bearer " + at})
         with urllib.request.urlopen(req, timeout=8) as r:
             return json.loads(r.read().decode())
@@ -516,7 +543,7 @@ def ha_devices():
     """获取HA设备列表"""
     try:
         at = ha_token()
-        req = urllib.request.Request(HA_URL + "/api/config/devices",
+        req = urllib.request.Request(ha_base() + "/api/config/devices",
                                     headers={"Authorization": "Bearer " + at})
         with urllib.request.urlopen(req, timeout=8) as r:
             devices = json.loads(r.read().decode())
@@ -687,6 +714,9 @@ class SettingsHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json(500, {"ok": False, "error": str(e)}); return
             self.on_config_saved(old, cfg)
+            # HA 地址/令牌相关配置变了：清掉实体接口缓存，下一次请求按新配置重连
+            ha_at["token"] = ""
+            ha_at["base"] = ""
             self._json(200, {"ok": True}); return
         if u.path.endswith("/api/hosts"):
             if not self._loopback():
