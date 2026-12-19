@@ -355,36 +355,36 @@ component VolumeBar inherits Rectangle {
     callback changed(float);
     callback committed(float);
 
-    width: 96px;
-    height: 78px;
+    width: 138px;
+    height: 96px;
     Text {
         x: 0;
-        y: 0;
-        width: 100%;
-        height: 16px;
+        y: (parent.height - 18px) / 2;
+        width: parent.width - 46px;
+        height: 18px;
         text: root.label;
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 600;
         color: #8ee4ff;
-        horizontal-alignment: center;
+        horizontal-alignment: right;
         vertical-alignment: center;
     }
     bar := Rectangle {
-        x: (parent.width - 28px) / 2;
-        y: 18px;
-        width: 28px;
-        height: parent.height - 18px;
+        x: parent.width - 40px;
+        y: 0;
+        width: 40px;
+        height: parent.height;
         property <length> trackH: bar.height - 16px;
         Rectangle {
-            x: 10px;
+            x: 16px;
             y: 8px;
             width: 8px;
             height: bar.trackH;
             border-radius: 4px;
-            background: #ffffff22;
+            background: #ffffff26;
         }
         Rectangle {
-            x: 10px;
+            x: 16px;
             y: 8px + bar.trackH * (1.0 - clamp(root.value, 0.0, 1.0));
             width: 8px;
             height: bar.trackH * clamp(root.value, 0.0, 1.0);
@@ -392,7 +392,7 @@ component VolumeBar inherits Rectangle {
             background: #6dd6ff;
         }
         Rectangle {
-            x: 6px;
+            x: 12px;
             y: bar.trackH * (1.0 - clamp(root.value, 0.0, 1.0));
             width: 16px;
             height: 16px;
