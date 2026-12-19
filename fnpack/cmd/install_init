@@ -5,5 +5,6 @@ command -v Xorg    >/dev/null 2>&1 || apt-get install -y xserver-xorg
 command -v xinit   >/dev/null 2>&1 || apt-get install -y xinit
 command -v openbox >/dev/null 2>&1 || apt-get install -y openbox
 command -v xdotool >/dev/null 2>&1 || apt-get install -y xdotool
+command -v xprintidle >/dev/null 2>&1 || apt-get install -y xprintidle
 command -v ffmpeg  >/dev/null 2>&1 || apt-get install -y ffmpeg
 exit 0

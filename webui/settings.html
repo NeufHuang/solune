@@ -150,6 +150,19 @@ input[type=range]{flex:1}
      <span id="brightnessVal" style="width:3em;text-align:right">--</span>
     </label>
     <label class="row"><input type="checkbox" id="auto_brightness"> 自动亮度（光线传感器）</label>
+    <label class="row">屏幕超时
+     <select id="screen_timeout">
+      <option value="0">不自动关闭</option>
+      <option value="60">1 分钟</option>
+      <option value="300">5 分钟</option>
+      <option value="600">10 分钟</option>
+      <option value="1800">30 分钟</option>
+     </select>
+    </label>
+    <div style="display:flex;align-items:center;gap:8px;padding:5px 0">
+     <button id="screenOff" type="button" class="ghost">关闭屏幕</button>
+     <span id="screenOffTip" class="sub" style="margin:0">关闭后轻触实体屏或点按预览即可唤醒</span>
+    </div>
    </div>
   </section>
 
@@ -291,6 +304,12 @@ input[type=range]{flex:1}
       document.getElementById('refresh').value = String(c.refresh_seconds);
       document.getElementById('rotation').value = String(c.rotation || 0);
       document.getElementById('auto_brightness').checked = !!c.auto_brightness;
+      var stEl = document.getElementById('screen_timeout');
+      if (stEl){
+        var stv = String(c.screen_timeout || 0);
+        stEl.value = stv;
+        if (stEl.value !== stv) stEl.value = '0';
+      }
       var bri = (typeof c.brightness === 'number' && c.brightness > 0)
         ? c.brightness : ((d.display && d.display.brightness) || 50);
       bri = Math.max(1, Math.min(100, bri));
@@ -399,7 +418,8 @@ input[type=range]{flex:1}
                            rotate_seconds: parseInt(document.getElementById('rotate').value,10),
                            refresh_seconds: parseInt(document.getElementById('refresh').value,10),
                            rotation: rot, brightness: bri,
-                           auto_brightness: !!document.getElementById('auto_brightness').checked },
+                           auto_brightness: !!document.getElementById('auto_brightness').checked,
+                           screen_timeout: parseInt(document.getElementById('screen_timeout').value, 10) || 0 },
                  favorites: [], hidden: [] };
     if (document.getElementById('fallback').style.display !== 'none'){
       body.favorites = document.getElementById('fav_text').value.split('\n').map(function(s){return s.trim();}).filter(Boolean);
@@ -424,6 +444,13 @@ input[type=range]{flex:1}
                          setTimeout(function(){ tip.textContent=''; }, 2500); });
   }
   document.getElementById('save').addEventListener('click', save);
+  var screenOffBtn = document.getElementById('screenOff');
+  if (screenOffBtn) screenOffBtn.addEventListener('click', function(){
+    var tip = document.getElementById('screenOffTip');
+    fetch(ROOT + 'api/screen/off', {method:'POST'}).then(function(r){ return r.json(); }).then(function(d){
+      if (tip) tip.textContent = (d && d.ok) ? '屏幕已关闭，轻触唤醒' : '关闭失败';
+    }).catch(function(){ if (tip) tip.textContent = '关闭失败'; });
+  });
 
   var pv = document.getElementById('pv');
   var pvTimer = null;

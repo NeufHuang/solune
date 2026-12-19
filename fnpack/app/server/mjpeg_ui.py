@@ -155,6 +155,52 @@ def apply_display(cfg):
     if cfg.get("brightness", 0) > 0:
         apply_brightness(cfg["brightness"])
 
+# ---------------- 屏幕休眠（DPMS 关屏 + 空闲超时） ----------------
+def dpms_force(off):
+    """DPMS 立即关屏/开屏；任何 X 输入都会自动唤醒屏幕。"""
+    try:
+        cmd = ["xset", "dpms", "force", "off" if off else "on"]
+        return subprocess.run(cmd, env=dict(os.environ), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=3).returncode == 0
+    except Exception:
+        return False
+
+def x_idle_ms():
+    """距最近一次 X 输入的空闲毫秒数；xprintidle 不可用时返回 None。"""
+    try:
+        r = subprocess.run(["xprintidle"], env=dict(os.environ), stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=2)
+        if r.returncode == 0:
+            return int(r.stdout.decode().strip())
+    except Exception:
+        pass
+    return None
+
+def screen_power_loop():
+    """按配置的空闲超时触发 DPMS 关屏；输入唤醒后允许下次再次计时。"""
+    was_off = False
+    warned = False
+    while True:
+        time.sleep(1.0)
+        try:
+            timeout = int(core.read_cfg().get("screen_timeout", 0) or 0)
+            if timeout <= 0:
+                was_off = False
+                continue
+            idle = x_idle_ms()
+            if idle is None:
+                if not warned:
+                    print("screen timeout: xprintidle not available", flush=True)
+                    warned = True
+                continue
+            if was_off and idle < 800:
+                was_off = False
+            if not was_off and idle >= timeout * 1000:
+                if dpms_force(True):
+                    was_off = True
+        except Exception:
+            pass
+
 # ---------------- 光线传感器自动亮度 ----------------
 def als_lux():
     """读取 HID 传感器 ALS 的环境光（lux）；找不到传感器返回 None。"""
@@ -375,6 +421,10 @@ class Handler(core.SettingsHandler):
         """GET /api/config 的平台附加字段：实体屏当前背光百分比"""
         return {"display": {"brightness": backlight_pct()}}
 
+    def screen_off(self):
+        """关闭实体屏（DPMS off），轻触屏幕或点击预览即可唤醒"""
+        return dpms_force(True)
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path.endswith("/input"):
@@ -423,6 +473,7 @@ def main():
     apply_display(core.read_cfg())
     threading.Thread(target=producer, args=(a.fps, a.quality), daemon=True).start()
     threading.Thread(target=brightness_sensor_loop, daemon=True).start()
+    threading.Thread(target=screen_power_loop, daemon=True).start()
     httpd = Server((a.bind, a.port), Handler)
     print(f"solune-web on {a.bind}:{a.port} disp={a.display} size={a.size} fps={a.fps} (jpeg-poll, settings ok)", flush=True)
     httpd.serve_forever()

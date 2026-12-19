@@ -21,7 +21,7 @@ ROTATIONS = (0, 90, 180, 270)
 
 def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
-            "rotation": 0, "brightness": 0, "auto_brightness": False}
+            "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0}
 
 def sanitize_cfg(c):
     """与 Rust 侧 SoluneCfg::sanitize 完全一致。"""
@@ -47,6 +47,10 @@ def sanitize_cfg(c):
             pass
         try:
             cfg["brightness"] = max(0, min(100, int(c.get("brightness", 0))))
+        except Exception:
+            pass
+        try:
+            cfg["screen_timeout"] = max(0, min(86400, int(c.get("screen_timeout", 0))))
         except Exception:
             pass
         cfg["auto_brightness"] = bool(c.get("auto_brightness", False))
@@ -558,8 +562,20 @@ class SettingsHandler(BaseHTTPRequestHandler):
         """保存后钩子：有本地显示效果的平台覆盖（fnOS 应用旋转/背光）；无屏平台保持 no-op"""
         pass
 
+    def screen_off(self):
+        """关闭屏幕（fnOS 覆盖为 DPMS off；无屏平台 no-op）"""
+        return False
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path.endswith("/api/screen/off"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                ok = bool(self.screen_off())
+            except Exception:
+                ok = False
+            self._json(200, {"ok": ok}); return
         if u.path.endswith("/api/config"):
             if not self._loopback():
                 self._json(403, {"ok": False, "error": "local only"}); return
