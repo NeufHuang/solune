@@ -11,11 +11,15 @@ if [ -z "$FNPACK" ]; then
     exit 1
   fi
 fi
-# 用 fnOS(bookworm/glibc2.36) 兼容的二进制
-SRC_BIN="${SOLUNE_BIN:-$(dirname "$0")/../solune-bin-fnos}"
+# 用 fnOS(bookworm/glibc2.36) 兼容的二进制；默认沿用 app/server/solune，
+# 也可用 SOLUNE_BIN 指定新构建的产物
+SRC_BIN="${SOLUNE_BIN:-}"
 cp -f ../webui/settings.html ../webui/settings.js ../webui/solune_settings_core.py app/server/
-cp -f "$SRC_BIN" app/server/solune
+if [ -n "$SRC_BIN" ]; then
+  cp -f "$SRC_BIN" app/server/solune
+fi
 chmod +x app/server/solune
-"$FNPACK" build
+# 本应用按未签名本地包发布（fnpack 1.3.x 默认要求开发者证书）
+"$FNPACK" build --nosign
 echo "==> $(pwd)/solune.fpk"
 ls -la solune.fpk
