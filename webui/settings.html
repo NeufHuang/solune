@@ -99,6 +99,8 @@ input[type=range]{flex:1}
   <span class="note">改动保存后 1–4 秒实体屏生效，无需重启</span>
   <span id="saveTip"></span>
   <button id="save">保存</button>
+  <button id="uiBlank" type="button" class="ghost">关闭界面显示</button>
+  <button id="screenOff" type="button" class="ghost">关闭屏幕</button>
 </header>
 <div id="row">
 <nav id="rail">
@@ -251,10 +253,6 @@ input[type=range]{flex:1}
       <option value="1800">30 分钟</option>
      </select>
     </label>
-    <div style="display:flex;align-items:center;gap:8px;padding:5px 0">
-     <button id="screenOff" type="button" class="ghost">关闭屏幕</button>
-     <span id="screenOffTip" class="sub" style="margin:0">关闭后轻触实体屏或点按预览即可唤醒</span>
-    </div>
    </div>
   </section>
 
@@ -836,12 +834,23 @@ input[type=range]{flex:1}
                          setTimeout(function(){ tip.textContent=''; }, 2500); });
   }
   document.getElementById('save').addEventListener('click', save);
+  function topbarTip(msg){
+    var tip = document.getElementById('saveTip');
+    if (!tip) return;
+    tip.textContent = msg;
+    setTimeout(function(){ if (tip.textContent === msg) tip.textContent = ''; }, 2500);
+  }
+  var uiBlankBtn = document.getElementById('uiBlank');
+  if (uiBlankBtn) uiBlankBtn.addEventListener('click', function(){
+    apiPOST('api/ui/blank', {}).then(function(d){
+      topbarTip((d && d.ok) ? '界面已关闭，轻触实体屏或点按预览唤醒' : '关闭界面失败');
+    }).catch(function(){ topbarTip('关闭界面失败'); });
+  });
   var screenOffBtn = document.getElementById('screenOff');
   if (screenOffBtn) screenOffBtn.addEventListener('click', function(){
-    var tip = document.getElementById('screenOffTip');
-    fetch(ROOT + 'api/screen/off', {method:'POST'}).then(function(r){ return r.json(); }).then(function(d){
-      if (tip) tip.textContent = (d && d.ok) ? '屏幕已关闭，轻触唤醒' : '关闭失败';
-    }).catch(function(){ if (tip) tip.textContent = '关闭失败'; });
+    apiPOST('api/screen/off', {}).then(function(d){
+      topbarTip((d && d.ok) ? '屏幕已关闭，轻触实体屏或点按预览唤醒' : '关闭失败');
+    }).catch(function(){ topbarTip('关闭失败'); });
   });
 
   var pv = document.getElementById('pv');

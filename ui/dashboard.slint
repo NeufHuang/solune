@@ -1111,6 +1111,8 @@ component TileMedia inherits Rectangle {
 }
 
 export component Dashboard inherits Window {
+    in property <bool> ui_blank: false;
+    callback wake_ui();
     in property <string> hhmm: "00:00";
     in property <string> ss: "00";
     in property <string> date_text: "";
@@ -2746,5 +2748,15 @@ export component Dashboard inherits Window {
             }
         }
         TouchArea { clicked => { root.close_cam(); } }
+    }
+
+    // ================= 全局：关闭界面显示（黑屏覆盖，轻触唤醒） =================
+    if root.ui_blank: Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        TouchArea { clicked => { root.wake_ui(); } }
     }
 }

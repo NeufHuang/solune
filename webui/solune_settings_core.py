@@ -14,6 +14,7 @@ TOKEN_FILE = os.environ.get("SOLUNE_TOKEN_FILE", "/var/apps/solune/var/ha_refres
 HA_URL = os.environ.get("SOLUNE_HA_URL", "http://127.0.0.1:8123").rstrip("/")
 # client_id 与 HA 地址解耦：保持与已签发刷新令牌时的 client_id 一致
 HA_CLIENT_ID = os.environ.get("SOLUNE_HA_CLIENT_ID", "http://127.0.0.1:8123/")
+UI_BLANK_FILE = os.environ.get("SOLUNE_UI_BLANK_FILE", os.path.join(os.path.dirname(CFG_FILE), "ui_blank"))
 
 PAGE_KEYS = ("info", "devices", "resources", "life", "monitor", "photos")
 TOGGLE_DOMAINS = ("switch", "input_boolean", "fan", "humidifier", "media_player", "cover", "light")
@@ -686,6 +687,19 @@ class SettingsHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path.endswith("/api/ui/blank"):
+            if not self._loopback():
+                self._json(403, {"ok": False, "error": "local only"}); return
+            try:
+                d = os.path.dirname(UI_BLANK_FILE)
+                if d:
+                    os.makedirs(d, exist_ok=True)
+                with open(UI_BLANK_FILE, "w", encoding="utf-8") as f:
+                    f.write(str(time.time()))
+                ok = True
+            except Exception:
+                ok = False
+            self._json(200, {"ok": ok}); return
         if u.path.endswith("/api/screen/off"):
             if not self._loopback():
                 self._json(403, {"ok": False, "error": "local only"}); return
