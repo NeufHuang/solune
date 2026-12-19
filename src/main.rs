@@ -1467,20 +1467,29 @@ fn main() -> Result<(), slint::PlatformError> {
     std::thread::spawn(move || {
         let p = provider::OpenMeteo { lat: LAT, lon: LON };
         loop {
-            if let Ok(snap) = provider::DataProvider::fetch(&p) {
-                *sun_w.lock().unwrap() = (snap.sunrise_h, snap.sunset_h);
-                *out_w.lock().unwrap() = (
-                    snap.temp.clone(),
-                    format!("{:.0}%", snap.humidity),
-                );
-                let w = ww.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = w.upgrade() {
-                        apply_weather(&ui, &snap);
-                    }
-                });
-            }
-            std::thread::sleep(Duration::from_secs(15 * 60));
+            // 取数失败（DNS/TLS/超时）时 60 秒后重试；成功后保持 15 分钟刷新，
+            // 避免一次失败就把天气卡空置 15 分钟。
+            let wait = match provider::DataProvider::fetch(&p) {
+                Ok(snap) => {
+                    *sun_w.lock().unwrap() = (snap.sunrise_h, snap.sunset_h);
+                    *out_w.lock().unwrap() = (
+                        snap.temp.clone(),
+                        format!("{:.0}%", snap.humidity),
+                    );
+                    let w = ww.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w.upgrade() {
+                            apply_weather(&ui, &snap);
+                        }
+                    });
+                    Duration::from_secs(15 * 60)
+                }
+                Err(e) => {
+                    eprintln!("weather fetch failed: {e}");
+                    Duration::from_secs(60)
+                }
+            };
+            std::thread::sleep(wait);
         }
     });
 
