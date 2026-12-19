@@ -47,8 +47,18 @@ start_all(){
   export SOLUNE_BESZEL_KEY="${SOLUNE_BESZEL_KEY:-$VAR/beszel_agent_key}"
 
   # 实体屏 X 会话（Xorg 直接驱动内置屏，-ac 免 Xauthority 便于本机抓流/注入）
-  # -nocursor：触屏中控不需要渲染鼠标指针
-  xinit "$SESS" -- /usr/bin/X "$DISP" "$VTP" -keeptty -nolisten tcp -ac -nocursor >>"$LOG_FILE" 2>&1 &
+  # 有触摸屏的机器用 -nocursor（触控不需要指针）；没有触控的机器保留鼠标指针，
+  # 方便鼠标/触控板用户操作。可用 SOLUNE_CURSOR=show|hide|auto 强制覆盖。
+  CURSOR_ARG=""
+  if grep -qiE 'touchscreen|touch screen|digitizer|maxtouch|stylus' /proc/bus/input/devices 2>/dev/null; then
+    CURSOR_ARG="-nocursor"
+  fi
+  case "${SOLUNE_CURSOR:-auto}" in
+    hide) CURSOR_ARG="-nocursor" ;;
+    show) CURSOR_ARG="" ;;
+  esac
+  log_msg "cursor: $([ -n "$CURSOR_ARG" ] && echo hidden || echo visible)"
+  xinit "$SESS" -- /usr/bin/X "$DISP" "$VTP" -keeptty -nolisten tcp -ac $CURSOR_ARG >>"$LOG_FILE" 2>&1 &
   save "$!" xinit
   for i in $(seq 1 80); do DISPLAY="$DISP" xdpyinfo >/dev/null 2>&1 && break; sleep 0.2; done
   if ! DISPLAY="$DISP" xdpyinfo >/dev/null 2>&1; then

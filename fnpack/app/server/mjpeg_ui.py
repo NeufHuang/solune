@@ -365,7 +365,8 @@ HTML = r"""<!doctype html>
 <style>
 html,body{margin:0;height:100%;background:#0b1020;overflow:hidden}
 #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;touch-action:none}
-#v{width:100%;height:100%;object-fit:contain;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:#0b1020}
+#v{width:100%;height:100%;object-fit:contain;cursor:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:#0b1020}
+@media (hover: hover) and (pointer: fine){#v{cursor:pointer}}
 </style></head>
 <body>
 <div id="wrap"><img id="v" alt=""></div>
