@@ -678,6 +678,7 @@ struct ClockMedia {
     title: String,
     sub: String,
     volume: String,
+    progress: Option<f32>,
     playing: bool,
     eid: String,
 }
@@ -797,6 +798,30 @@ fn find_clock_media(
             Some(v) => format!("音量 {:.0}%", v.clamp(0.0, 1.0) * 100.0),
             None => "音量 --".to_string(),
         };
+        // 播放进度：组内任一实体同时给出 duration 和 position 即可（DLNA 通常有）；
+        // 播放中若带 media_position_updated_at，则按已过去时间外推，暂停时用静态位置。
+        let mut progress: Option<f32> = None;
+        for e in members {
+            let dur = e["attributes"]["media_duration"].as_f64().filter(|d| *d > 0.0);
+            let pos = e["attributes"]["media_position"].as_f64();
+            if let (Some(dur), Some(pos)) = (dur, pos) {
+                let mut p = pos;
+                if playing {
+                    if let Some(ts) = e["attributes"]["media_position_updated_at"].as_str() {
+                        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+                            let elapsed = (chrono::Utc::now() - dt.with_timezone(&chrono::Utc))
+                                .num_seconds()
+                                .max(0) as f64;
+                            if elapsed <= 3600.0 {
+                                p += elapsed as f64;
+                            }
+                        }
+                    }
+                }
+                progress = Some((p / dur).clamp(0.0, 1.0) as f32);
+                break;
+            }
+        }
         let score = (
             if playing { 0u8 } else { 1u8 },
             if has_real_title { 0u8 } else { 1u8 },
@@ -808,6 +833,7 @@ fn find_clock_media(
                     title,
                     sub,
                     volume,
+                    progress,
                     playing,
                     eid,
                 },
@@ -2190,16 +2216,25 @@ fn main() -> Result<(), slint::PlatformError> {
                         .as_ref()
                         .map(|m| m.eid.clone())
                         .unwrap_or_default();
-                    let (np_show, np_title, np_sub, np_volume, np_playing) = match &now_media {
-                        Some(m) => (
-                            true,
-                            m.title.clone(),
-                            m.sub.clone(),
-                            m.volume.clone(),
-                            m.playing,
-                        ),
-                        None => (false, String::new(), String::new(), String::new(), false),
-                    };
+                    let (np_show, np_title, np_sub, np_volume, np_progress, np_playing) =
+                        match &now_media {
+                            Some(m) => (
+                                true,
+                                m.title.clone(),
+                                m.sub.clone(),
+                                m.volume.clone(),
+                                m.progress.unwrap_or(-1.0),
+                                m.playing,
+                            ),
+                            None => (
+                                false,
+                                String::new(),
+                                String::new(),
+                                String::new(),
+                                -1.0,
+                                false,
+                            ),
+                        };
 
                     let status = format!("HA 已连接 · {} 更新", Local::now().format("%H:%M"));
                     let w = wd.clone();
@@ -2220,6 +2255,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_np_title(np_title.as_str().into());
                             ui.set_np_sub(np_sub.as_str().into());
                             ui.set_np_volume(np_volume.as_str().into());
+                            ui.set_np_progress(np_progress);
                             ui.set_np_playing(np_playing);
                             ui.set_status_text(status.as_str().into());
                             ui.set_status_bad(false);
@@ -3049,9 +3085,12 @@ mod tests {
         let mut paused = states.clone();
         paused[0]["state"] = json!("paused");
         paused[1]["state"] = json!("paused");
+        paused[1]["attributes"]["media_duration"] = json!(200);
+        paused[1]["attributes"]["media_position"] = json!(50);
         let m = find_clock_media(&paused, &metas).unwrap();
         assert!(!m.playing);
         assert!(m.sub.contains("已暂停"));
+        assert!((m.progress.unwrap() - 0.25).abs() < 1e-6);
 
         let mut idle = states.clone();
         idle[0]["state"] = json!("idle");
