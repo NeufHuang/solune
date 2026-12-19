@@ -348,6 +348,76 @@ component NpBtn inherits Rectangle {
     TouchArea { clicked => { root.clicked(); } }
 }
 
+// 纵向音量条：拖动时本地预览，松手才提交一次 volume_set
+component VolumeBar inherits Rectangle {
+    in property <float> value: 0.0;
+    in property <string> label;
+    callback changed(float);
+    callback committed(float);
+
+    width: 96px;
+    height: 78px;
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 16px;
+        text: root.label;
+        font-size: 13px;
+        font-weight: 600;
+        color: #8ee4ff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    bar := Rectangle {
+        x: (parent.width - 28px) / 2;
+        y: 18px;
+        width: 28px;
+        height: parent.height - 18px;
+        property <length> trackH: bar.height - 16px;
+        Rectangle {
+            x: 10px;
+            y: 8px;
+            width: 8px;
+            height: bar.trackH;
+            border-radius: 4px;
+            background: #ffffff22;
+        }
+        Rectangle {
+            x: 10px;
+            y: 8px + bar.trackH * (1.0 - clamp(root.value, 0.0, 1.0));
+            width: 8px;
+            height: bar.trackH * clamp(root.value, 0.0, 1.0);
+            border-radius: 4px;
+            background: #6dd6ff;
+        }
+        Rectangle {
+            x: 6px;
+            y: bar.trackH * (1.0 - clamp(root.value, 0.0, 1.0));
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: #eafaff;
+            border-width: 1px;
+            border-color: #6dd6ff;
+        }
+        ta := TouchArea {
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.changed(clamp(1.0 - (ta.mouse-y - 8px) / bar.trackH, 0.0, 1.0));
+                }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.move) {
+                    root.changed(clamp(1.0 - (ta.mouse-y - 8px) / bar.trackH, 0.0, 1.0));
+                }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                    root.changed(clamp(1.0 - (ta.mouse-y - 8px) / bar.trackH, 0.0, 1.0));
+                    root.committed(clamp(1.0 - (ta.mouse-y - 8px) / bar.trackH, 0.0, 1.0));
+                }
+            }
+        }
+    }
+}
+
 component CamCard inherits Rectangle {
     in property <int> idx;
     in property <string> cam_name;
@@ -796,6 +866,7 @@ export component Dashboard inherits Window {
     in property <string> np_title: "";
     in property <string> np_sub: "";
     in property <string> np_volume: "";
+    in-out property <float> np_volume_val: 0.0;
     in property <float> np_progress: -1.0;
     in property <bool> np_playing: false;
 
@@ -816,6 +887,7 @@ export component Dashboard inherits Window {
     callback timer_add(int);
     callback timer_toggle();
     callback np_ctl(int);
+    callback np_volume_set(float);
 
     background: root.bg_color;
     title: "昼夕 Solune";
@@ -936,28 +1008,13 @@ export component Dashboard inherits Window {
                                     }
                                     if root.np_show: VerticalLayout {
                                         alignment: center;
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            NpBtn {
-                                                bw: 34px;
-                                                bh: 34px;
-                                                icon: 16px;
-                                                commands: "M 5 11 H 19 V 13 H 5 Z";
-                                                clicked => { root.np_ctl(3); }
-                                            }
-                                            Text {
-                                                text: root.np_volume;
-                                                font-size: 18px;
-                                                font-weight: 600;
-                                                color: #8ee4ff;
-                                                vertical-alignment: center;
-                                            }
-                                            NpBtn {
-                                                bw: 34px;
-                                                bh: 34px;
-                                                icon: 16px;
-                                                commands: "M 11 5 H 13 V 11 H 19 V 13 H 13 V 19 H 11 V 13 H 5 V 11 H 11 Z";
-                                                clicked => { root.np_ctl(4); }
+                                        VolumeBar {
+                                            label: root.np_volume;
+                                            value: root.np_volume_val;
+                                            changed(v) => { root.np_volume_val = v; }
+                                            committed(v) => {
+                                                root.np_volume_val = v;
+                                                root.np_volume_set(v);
                                             }
                                         }
                                     }

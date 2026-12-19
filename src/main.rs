@@ -678,6 +678,7 @@ struct ClockMedia {
     title: String,
     sub: String,
     volume: String,
+    volume_val: f32,
     progress: Option<f32>,
     playing: bool,
     eid: String,
@@ -794,9 +795,12 @@ fn find_clock_media(
                     .iter()
                     .find_map(|e| e["attributes"]["speaker.volume"].as_f64().map(|v| v / 100.0))
             });
-        let volume = match vol {
-            Some(v) => format!("音量 {:.0}%", v.clamp(0.0, 1.0) * 100.0),
-            None => "音量 --".to_string(),
+        let (volume, volume_val) = match vol {
+            Some(v) => {
+                let vv = v.clamp(0.0, 1.0);
+                (format!("音量 {:.0}%", vv * 100.0), vv as f32)
+            }
+            None => ("音量 --".to_string(), 0.0),
         };
         // 播放进度：组内任一实体同时给出 duration 和 position 即可（DLNA 通常有）；
         // 播放中若带 media_position_updated_at，则按已过去时间外推，暂停时用静态位置。
@@ -833,6 +837,7 @@ fn find_clock_media(
                     title,
                     sub,
                     volume,
+                    volume_val,
                     progress,
                     playing,
                     eid,
@@ -2087,6 +2092,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut last_events: HashMap<String, String> = HashMap::new();
         let mut last_dev_sig: Option<String> = None;
         let mut last_home_sig: Option<String> = None;
+        let mut last_np_vol: Option<f32> = None;
         loop {
             // token 热加载
             let now_m = mtime(&token_file());
@@ -2216,25 +2222,46 @@ fn main() -> Result<(), slint::PlatformError> {
                         .as_ref()
                         .map(|m| m.eid.clone())
                         .unwrap_or_default();
-                    let (np_show, np_title, np_sub, np_volume, np_progress, np_playing) =
-                        match &now_media {
-                            Some(m) => (
-                                true,
-                                m.title.clone(),
-                                m.sub.clone(),
-                                m.volume.clone(),
-                                m.progress.unwrap_or(-1.0),
-                                m.playing,
-                            ),
-                            None => (
-                                false,
-                                String::new(),
-                                String::new(),
-                                String::new(),
-                                -1.0,
-                                false,
-                            ),
-                        };
+                    let (
+                        np_show,
+                        np_title,
+                        np_sub,
+                        np_volume,
+                        np_volume_val,
+                        np_progress,
+                        np_playing,
+                    ) = match &now_media {
+                        Some(m) => (
+                            true,
+                            m.title.clone(),
+                            m.sub.clone(),
+                            m.volume.clone(),
+                            m.volume_val,
+                            m.progress.unwrap_or(-1.0),
+                            m.playing,
+                        ),
+                        None => (
+                            false,
+                            String::new(),
+                            String::new(),
+                            String::new(),
+                            0.0,
+                            -1.0,
+                            false,
+                        ),
+                    };
+                    // 音量条拖动时 Slint 已本地更新 np_volume_val；只有 HA 侧音量真变化时才覆盖，
+                    // 避免 4 秒轮询在拖动中途把滑块拉回旧值。
+                    let vol_changed = last_np_vol
+                        .map(|v| (v - np_volume_val).abs() > 0.001)
+                        .unwrap_or(true);
+                    if np_show {
+                        if vol_changed {
+                            last_np_vol = Some(np_volume_val);
+                        }
+                    } else {
+                        last_np_vol = None;
+                    }
 
                     let status = format!("HA 已连接 · {} 更新", Local::now().format("%H:%M"));
                     let w = wd.clone();
@@ -2255,6 +2282,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_np_title(np_title.as_str().into());
                             ui.set_np_sub(np_sub.as_str().into());
                             ui.set_np_volume(np_volume.as_str().into());
+                            if np_show && vol_changed {
+                                ui.set_np_volume_val(np_volume_val);
+                            }
                             ui.set_np_progress(np_progress);
                             ui.set_np_playing(np_playing);
                             ui.set_status_text(status.as_str().into());
@@ -2503,13 +2533,32 @@ fn main() -> Result<(), slint::PlatformError> {
             0 => "media_previous_track",
             1 => "media_play_pause",
             2 => "media_next_track",
-            3 => "volume_down",
-            4 => "volume_up",
             _ => return,
         };
         let c = client_np.clone();
         std::thread::spawn(move || {
             let _ = c.lock().unwrap().call("media_player", svc, &eid);
+        });
+    });
+
+    // 时间块音量条拖动结束：调用 media_player.volume_set 设置绝对音量（0..1）
+    let client_nv = client.clone();
+    let now_eid_nv = now_eid.clone();
+    let lt = last_touch.clone();
+    ui.on_np_volume_set(move |v: f32| {
+        touch_now(&lt);
+        let eid = { now_eid_nv.lock().unwrap().clone() };
+        if eid.is_empty() {
+            return;
+        }
+        let level = (v as f64).clamp(0.0, 1.0);
+        let c = client_nv.clone();
+        std::thread::spawn(move || {
+            let _ = c.lock().unwrap().call_data(
+                "media_player",
+                "volume_set",
+                serde_json::json!({ "entity_id": eid, "volume_level": level }),
+            );
         });
     });
 
@@ -3080,6 +3129,7 @@ mod tests {
         assert!(m.playing);
         assert_eq!(m.sub.as_str(), "播放中");
         assert_eq!(m.volume.as_str(), "音量 30%");
+        assert!((m.volume_val - 0.3).abs() < 1e-6);
 
         // 暂停也显示；全部空闲/不可用/只剩电视时隐藏
         let mut paused = states.clone();
