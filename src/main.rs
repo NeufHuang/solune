@@ -627,6 +627,7 @@ fn load_set(path: &str) -> HashSet<String> {
 fn build_home_switches(
     states: &[serde_json::Value],
     ids: &[String],
+    metas: &HashMap<String, EntityMeta>,
 ) -> Vec<HomeSwitchRow> {
     ids.iter()
         .enumerate()
@@ -643,10 +644,14 @@ fn build_home_switches(
                 Some(e) => {
                     let st = e["state"].as_str().unwrap_or("");
                     let ok = !matches!(st, "unavailable" | "unknown");
-                    let name = e["attributes"]["friendly_name"]
-                        .as_str()
-                        .unwrap_or(eid)
-                        .to_string();
+                    // 首页「设备控制」只显示设备名称（同设备多个实体时名称相同），
+                    // 不使用实体自身名称；设备名缺失时再退回实体名。
+                    let name = metas
+                        .get(eid)
+                        .map(|m| m.device_name.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .or_else(|| e["attributes"]["friendly_name"].as_str().map(|s| s.to_string()))
+                        .unwrap_or_else(|| eid.to_string());
                     Some(HomeSwitchRow {
                         idx: i as i32,
                         name: name.into(),
@@ -656,7 +661,12 @@ fn build_home_switches(
                 }
                 None => Some(HomeSwitchRow {
                     idx: i as i32,
-                    name: eid.into(),
+                    name: metas
+                        .get(eid)
+                        .map(|m| m.device_name.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| eid.to_string())
+                        .into(),
                     on: false,
                     ok: false,
                 }),
@@ -1817,7 +1827,11 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let n = home_slot_count(&initial_cfg);
         let ids: Vec<String> = initial_cfg.home_switches.iter().take(n).cloned().collect();
-        ui.set_home_switches(ModelRc::new(VecModel::from(build_home_switches(&[], &ids))));
+        ui.set_home_switches(ModelRc::new(VecModel::from(build_home_switches(
+            &[],
+            &ids,
+            &HashMap::new(),
+        ))));
     }
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
@@ -2071,6 +2085,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let home_rows = build_home_switches(
                         &states,
                         &home_ids[..home_ids.len().min(home_n)],
+                        &areas,
                     );
                     let home_sig: String = home_rows
                         .iter()
@@ -3036,11 +3051,21 @@ mod tests {
             "switch.missing".to_string(),
             "light.desk".to_string(),
         ];
-        let rows = build_home_switches(&states, &ids);
+        let mut metas: HashMap<String, EntityMeta> = HashMap::new();
+        metas.insert(
+            "switch.lamp".to_string(),
+            EntityMeta {
+                area: String::new(),
+                device_id: "d_lamp".to_string(),
+                device_name: "台灯设备".to_string(),
+                mac: String::new(),
+            },
+        );
+        let rows = build_home_switches(&states, &ids, &metas);
         // 未设置的空槽位不生成卡片，idx 保留原槽位下标
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[0].idx, 0);
-        assert_eq!(rows[0].name.as_str(), "台灯");
+        assert_eq!(rows[0].name.as_str(), "台灯设备"); // 设备名优先于实体 friendly_name
         assert!(rows[0].on && rows[0].ok);
         assert_eq!(rows[1].idx, 2);
         assert_eq!(rows[1].name.as_str(), "风扇");
@@ -3051,7 +3076,32 @@ mod tests {
         assert_eq!(rows[3].idx, 4);
         assert_eq!(rows[3].name.as_str(), "书桌灯");
         assert!(rows[3].ok && !rows[3].on);
-        assert!(build_home_switches(&states, &["".to_string(), " ".to_string()]).is_empty());
+        assert!(build_home_switches(&states, &["".to_string(), " ".to_string()], &metas).is_empty());
+    }
+
+    #[test]
+    fn home_switches_show_device_name_only() {
+        let states = vec![
+            json!({"entity_id":"switch.kitchen","state":"off","attributes":{"friendly_name":"三控开关 厨房灯"}}),
+            json!({"entity_id":"switch.balcony","state":"on","attributes":{"friendly_name":"三控开关 阳台灯"}}),
+        ];
+        let mut metas: HashMap<String, EntityMeta> = HashMap::new();
+        for eid in ["switch.kitchen", "switch.balcony"] {
+            metas.insert(
+                eid.to_string(),
+                EntityMeta {
+                    area: "客厅".to_string(),
+                    device_id: "d_three".to_string(),
+                    device_name: "三控开关".to_string(),
+                    mac: String::new(),
+                },
+            );
+        }
+        let ids = vec!["switch.kitchen".to_string(), "switch.balcony".to_string()];
+        let rows = build_home_switches(&states, &ids, &metas);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name.as_str(), "三控开关");
+        assert_eq!(rows[1].name.as_str(), "三控开关");
     }
 
     #[test]
