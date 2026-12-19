@@ -747,6 +747,7 @@ export component Dashboard inherits Window {
     in property <string> weather_place: "";
     in property <string> m1: "";
     in property <string> m2: "";
+    in property <string> sun_text: "";
     in property <string> aqi: "";
     in property <[HourRow]> hourly;
     in property <string> indoor_text: "";
@@ -1080,6 +1081,12 @@ export component Dashboard inherits Window {
                                         }
                                         Text {
                                             text: root.m2;
+                                            font-size: 16px;
+                                            color: #a7b6cf;
+                                            wrap: word-wrap;
+                                        }
+                                        Text {
+                                            text: root.sun_text;
                                             font-size: 16px;
                                             color: #a7b6cf;
                                             wrap: word-wrap;

@@ -255,6 +255,7 @@ struct Snapshot {
     cond: String,
     m1: String,
     m2: String,
+    sun_text: String,
     aqi: String,
     hourly: Vec<HourRow>,
     fcast: Vec<FcastRow>,
@@ -333,10 +334,8 @@ mod provider {
                 "最高 {:.0}\u{00b0}    最低 {:.0}\u{00b0}    体感 {:.0}\u{00b0}",
                 tmax, tmin, feel
             );
-            let m2 = format!(
-                "湿度 {:.0}%    风 {:.0}km/h    日出 {}    日落 {}",
-                hum, wind, sunrise, sunset
-            );
+            let m2 = format!("湿度 {:.0}%    风 {:.0}km/h", hum, wind);
+            let sun_text = format!("日出 {}    日落 {}", sunrise, sunset);
             let mut fcast = Vec::new();
             let times = daily["time"].as_array().cloned().unwrap_or_default();
             let codes = daily["weather_code"].as_array().cloned().unwrap_or_default();
@@ -411,6 +410,7 @@ mod provider {
                 cond,
                 m1,
                 m2,
+                sun_text,
                 aqi,
                 hourly,
                 fcast,
@@ -1456,6 +1456,7 @@ fn apply_weather(ui: &Dashboard, s: &Snapshot) {
     ui.set_cond(s.cond.as_str().into());
     ui.set_m1(s.m1.as_str().into());
     ui.set_m2(s.m2.as_str().into());
+    ui.set_sun_text(s.sun_text.as_str().into());
     ui.set_aqi(s.aqi.as_str().into());
     ui.set_hourly(ModelRc::new(VecModel::from(s.hourly.clone())));
     ui.set_fcast(ModelRc::new(VecModel::from(s.fcast.clone())));
@@ -1468,6 +1469,7 @@ fn clear_weather(ui: &Dashboard) {
     ui.set_cond("--".into());
     ui.set_m1("".into());
     ui.set_m2("".into());
+    ui.set_sun_text("".into());
     ui.set_aqi("".into());
     ui.set_hourly(ModelRc::new(VecModel::from(Vec::new())));
     ui.set_fcast(ModelRc::new(VecModel::from(Vec::new())));
