@@ -77,6 +77,58 @@ def apply_rotation(deg):
     except Exception:
         return False
 
+def display_modes():
+    """返回 (当前分辨率, 可用分辨率列表)，取自 xrandr 首个 connected 输出。"""
+    name = display_output()
+    modes, current = [], ""
+    if not name:
+        return current, modes
+    try:
+        out = subprocess.run(["xrandr", "--query"], env=dict(os.environ), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=4).stdout.decode("utf-8", "replace")
+    except Exception:
+        return current, modes
+    in_out = False
+    for line in out.splitlines():
+        if not in_out:
+            if line.startswith(name + " "):
+                in_out = True
+                for tok in line.split():
+                    if "x" in tok and "+" in tok:
+                        current = tok.split("+")[0]
+                continue
+            continue
+        if not line.startswith(" "):
+            break
+        toks = line.strip().split()
+        if not toks or "x" not in toks[0]:
+            continue
+        m = toks[0]
+        if m not in modes:
+            modes.append(m)
+        if any("*" in t for t in toks[1:]):
+            current = m
+    return current, modes
+
+def apply_resolution(res):
+    """应用分辨率：空字符串=显示器自动/最佳；否则必须是 xrandr 可用模式。"""
+    name = display_output()
+    if not name:
+        return False
+    res = (res or "").strip().lower()
+    if res == "":
+        cmd = ["xrandr", "--output", name, "--auto"]
+    else:
+        _, modes = display_modes()
+        if res not in modes:
+            return False
+        cmd = ["xrandr", "--output", name, "--mode", res]
+    try:
+        return subprocess.run(cmd, env=dict(os.environ), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=6).returncode == 0
+    except Exception:
+        return False
+
 def touch_input_names():
     """触摸屏/触控笔在 XInput 中的设备名（按 sysfs 设备名匹配，含 maXTouch 数字器与 Stylus）。"""
     names = []
@@ -151,6 +203,7 @@ def apply_brightness(pct):
         return False
 
 def apply_display(cfg):
+    apply_resolution(cfg.get("resolution", ""))
     apply_rotation(cfg.get("rotation", 0))
     if cfg.get("brightness", 0) > 0:
         apply_brightness(cfg["brightness"])
@@ -410,6 +463,8 @@ class Handler(core.SettingsHandler):
     def on_config_saved(self, old_cfg, new_cfg):
         """保存后把显示变更应用到实体屏（恢复旧版内联行为）"""
         try:
+            if new_cfg.get("resolution", "") != old_cfg.get("resolution", ""):
+                apply_resolution(new_cfg.get("resolution", ""))
             if new_cfg["rotation"] != old_cfg["rotation"]:
                 apply_rotation(new_cfg["rotation"])
             if new_cfg["brightness"] > 0 and new_cfg["brightness"] != old_cfg["brightness"]:
@@ -419,7 +474,8 @@ class Handler(core.SettingsHandler):
 
     def config_extra(self):
         """GET /api/config 的平台附加字段：实体屏当前背光百分比"""
-        return {"display": {"brightness": backlight_pct()}}
+        cur, modes = display_modes()
+        return {"display": {"brightness": backlight_pct(), "resolution": cur, "modes": modes}}
 
     def screen_off(self):
         """关闭实体屏（DPMS off），轻触屏幕或点击预览即可唤醒"""

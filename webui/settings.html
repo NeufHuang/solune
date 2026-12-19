@@ -137,6 +137,12 @@ input[type=range]{flex:1}
 
   <section id="t-screen" class="tabpane" hidden>
    <div class="pane"><h3>屏幕</h3>
+    <label class="row">分辨率
+     <select id="resolution">
+      <option value="">自动（推荐）</option>
+     </select>
+     <span id="resolutionNow" class="sub" style="margin:0"></span>
+    </label>
     <label class="row">旋转
      <select id="rotation">
       <option value="0">0°（正常）</option>
@@ -310,6 +316,26 @@ input[type=range]{flex:1}
         stEl.value = stv;
         if (stEl.value !== stv) stEl.value = '0';
       }
+      var resEl = document.getElementById('resolution');
+      if (resEl){
+        var modes = (d.display && d.display.modes) || [];
+        var curRes = (d.display && d.display.resolution) || '';
+        resEl.innerHTML = '';
+        var autoOp = document.createElement('option'); autoOp.value = ''; autoOp.textContent = '自动（推荐）';
+        resEl.appendChild(autoOp);
+        modes.forEach(function(m){
+          var op = document.createElement('option'); op.value = m; op.textContent = m.replace('x', ' × ');
+          resEl.appendChild(op);
+        });
+        var wantRes = c.resolution || '';
+        if (wantRes && modes.indexOf(wantRes) < 0){
+          var op2 = document.createElement('option'); op2.value = wantRes; op2.textContent = wantRes;
+          resEl.appendChild(op2);
+        }
+        resEl.value = wantRes;
+        var nowEl = document.getElementById('resolutionNow');
+        if (nowEl) nowEl.textContent = curRes ? ('当前 ' + curRes) : '';
+      }
       var bri = (typeof c.brightness === 'number' && c.brightness > 0)
         ? c.brightness : ((d.display && d.display.brightness) || 50);
       bri = Math.max(1, Math.min(100, bri));
@@ -419,7 +445,8 @@ input[type=range]{flex:1}
                            refresh_seconds: parseInt(document.getElementById('refresh').value,10),
                            rotation: rot, brightness: bri,
                            auto_brightness: !!document.getElementById('auto_brightness').checked,
-                           screen_timeout: parseInt(document.getElementById('screen_timeout').value, 10) || 0 },
+                           screen_timeout: parseInt(document.getElementById('screen_timeout').value, 10) || 0,
+                           resolution: document.getElementById('resolution').value || '' },
                  favorites: [], hidden: [] };
     if (document.getElementById('fallback').style.display !== 'none'){
       body.favorites = document.getElementById('fav_text').value.split('\n').map(function(s){return s.trim();}).filter(Boolean);

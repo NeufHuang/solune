@@ -21,7 +21,21 @@ ROTATIONS = (0, 90, 180, 270)
 
 def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
-            "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0}
+            "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
+            "resolution": ""}
+
+def valid_resolution(s):
+    """分辨率字符串必须为空（自动）或 WxH 形式，且尺寸在 xrandr 合理范围内。"""
+    if not isinstance(s, str):
+        return False
+    s = s.strip().lower()
+    if s == "":
+        return True
+    parts = s.split("x")
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return False
+    w, h = int(parts[0]), int(parts[1])
+    return 1 <= w <= 16384 and 1 <= h <= 16384
 
 def sanitize_cfg(c):
     """与 Rust 侧 SoluneCfg::sanitize 完全一致。"""
@@ -53,6 +67,9 @@ def sanitize_cfg(c):
             cfg["screen_timeout"] = max(0, min(86400, int(c.get("screen_timeout", 0))))
         except Exception:
             pass
+        r = c.get("resolution", "")
+        if isinstance(r, str) and valid_resolution(r):
+            cfg["resolution"] = r.strip().lower()
         cfg["auto_brightness"] = bool(c.get("auto_brightness", False))
     if not any(cfg["pages"].values()):
         cfg["pages"]["info"] = True  # 全关兜底，避免黑屏
