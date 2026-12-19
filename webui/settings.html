@@ -147,11 +147,19 @@ input[type=range]{flex:1}
     <label class="row">展示内容
      <select id="infoPanel">
       <option value="switches">设备控制（首页快捷开关）</option>
-      <option value="resources">主机资源</option>
+      <option value="resources">主机资源（多主机轮播）</option>
       <option value="todos">待办明细</option>
       <option value="notes">便签备忘</option>
+      <option value="todo_notes">待办与便签轮播</option>
+      <option value="album">相册轮播</option>
      </select>
     </label>
+    <div id="panelIntervalRow" style="display:none">
+     <label class="row">轮播间隔
+      <input type="number" id="panelInterval" min="3" max="3600" step="1" style="width:90px"> 秒
+     </label>
+     <div class="sub">主机资源按此间隔轮换主机；待办与便签按此间隔左右切换；相册轮播使用「相册」页签的间隔。</div>
+    </div>
     <div id="homeGridCfg">
      <div class="sub">设备控制模式下选择显示的设备，支持开关 / 灯 / 风扇 / 加湿器；留空则显示提示。</div>
      <label class="row">列数
@@ -499,7 +507,9 @@ input[type=range]{flex:1}
   function updateHomePanelMode(){
     var ip = document.getElementById('infoPanel');
     var box = document.getElementById('homeGridCfg');
+    var prow = document.getElementById('panelIntervalRow');
     if (ip && box) box.style.display = (ip.value === 'switches') ? '' : 'none';
+    if (ip && prow) prow.style.display = (ip.value === 'resources' || ip.value === 'todo_notes') ? '' : 'none';
   }
   var ipEl = document.getElementById('infoPanel');
   if (ipEl) ipEl.onchange = updateHomePanelMode;
@@ -564,6 +574,12 @@ input[type=range]{flex:1}
         ipSel.value = ipv;
         if (ipSel.value !== ipv) ipSel.value = 'switches';
         updateHomePanelMode();
+      }
+      var pIntEl = document.getElementById('panelInterval');
+      if (pIntEl){
+        var pIntV = parseInt(c.info_panel_interval, 10);
+        if (!(pIntV >= 3 && pIntV <= 3600)) pIntV = 10;
+        pIntEl.value = String(pIntV);
       }
       var pdEl = document.getElementById('photoDir');
       if (pdEl) pdEl.value = String(c.photo_dir || '');
@@ -768,6 +784,10 @@ input[type=range]{flex:1}
                            weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
                            home_cols: homeCols, home_rows: homeRows,
                            info_panel: (document.getElementById('infoPanel') || {}).value || 'switches',
+                           info_panel_interval: (function(){
+                             var v = parseInt((document.getElementById('panelInterval') || {}).value, 10);
+                             return (v >= 3 && v <= 3600) ? v : 10;
+                           })(),
                            indoor_temp_entity: ((document.getElementById('indoorTemp') || {}).value || ''),
                            indoor_humidity_entity: ((document.getElementById('indoorHumidity') || {}).value || ''),
                            photo_dir: ((document.getElementById('photoDir') || {}).value || '').trim(),

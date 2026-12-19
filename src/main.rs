@@ -4,7 +4,7 @@ mod lunar;
 mod resmon;
 
 use chrono::{Datelike, Local, Timelike};
-use slint::{ModelRc, Timer, TimerMode, VecModel};
+use slint::{Model, ModelRc, Timer, TimerMode, VecModel};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
@@ -96,6 +96,7 @@ struct SoluneCfg {
     home_cols: u32,
     home_rows: u32,
     info_panel: String,
+    info_panel_interval: u64,
     photo_dir: String,
     photo_interval: u64,
     indoor_temp_entity: String,
@@ -115,6 +116,7 @@ impl Default for SoluneCfg {
             home_cols: 2,
             home_rows: 4,
             info_panel: "switches".to_string(),
+            info_panel_interval: 10,
             photo_dir: String::new(),
             photo_interval: 15,
             indoor_temp_entity: String::new(),
@@ -144,9 +146,12 @@ impl SoluneCfg {
         self.home_cols = self.home_cols.clamp(1, 4);
         self.home_rows = self.home_rows.clamp(1, 4);
         self.info_panel = match self.info_panel.trim() {
-            "switches" | "resources" | "todos" | "notes" => self.info_panel.trim().to_string(),
+            "switches" | "resources" | "todos" | "notes" | "todo_notes" | "album" => {
+                self.info_panel.trim().to_string()
+            }
             _ => "switches".to_string(),
         };
+        self.info_panel_interval = self.info_panel_interval.clamp(3, 3600);
         self.photo_dir = self
             .photo_dir
             .trim()
@@ -367,6 +372,11 @@ fn pick_indoor(
     };
     let hum_text = hum.map(|e| fmt_reading(e, "%")).unwrap_or_default();
     Some((fmt_reading(temp, "°C"), hum_text))
+}
+
+/// 相册线程何时需要运行：相册页可见，或首页右侧区块正在显示相册轮播。
+fn photos_needed(page: i32, c: &SoluneCfg) -> bool {
+    (page == 5 && c.pages.photos) || (page == 0 && c.pages.info && c.info_panel == "album")
 }
 
 /// 递归列出相册目录里的图片路径（最多 4 层、2000 张，按文件名排序）。
@@ -2069,9 +2079,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
     ));
-    let photos_visible = Arc::new(std::sync::atomic::AtomicBool::new(
-        ui.get_page() == 5 && initial_cfg.pages.photos,
-    ));
+    let photos_visible = Arc::new(std::sync::atomic::AtomicBool::new(photos_needed(
+        ui.get_page(),
+        &initial_cfg,
+    )));
     // 天气地区：配置热读发现坐标变化时，通知天气线程立即重取
     let (weather_tx, weather_rx) = std::sync::mpsc::channel::<(f64, f64)>();
     let initial_weather_loc = (initial_cfg.weather_lat, initial_cfg.weather_lon);
@@ -2145,9 +2156,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 std::sync::atomic::Ordering::Relaxed,
             );
             photos_visible_timer.store(
-                ui.get_page() == 5 && c.pages.photos,
+                photos_needed(ui.get_page(), &c),
                 std::sync::atomic::Ordering::Relaxed,
             );
+            // 首页右侧区块轮播索引：主机资源按主机轮播；待办与便签每 N 秒切换
+            let panel_slot = now.timestamp() / c.info_panel_interval.max(1) as i64;
+            let panel_idx: i32 = match c.info_panel.as_str() {
+                "resources" => {
+                    let n = ui.get_resources().row_count();
+                    if n > 1 {
+                        panel_slot.rem_euclid(n as i64) as i32
+                    } else {
+                        0
+                    }
+                }
+                "todo_notes" => panel_slot.rem_euclid(2) as i32,
+                _ => 0,
+            };
+            ui.set_panel_index(panel_idx);
             // 分辨率/旋转变化会改变全屏窗口的物理尺寸；等尺寸稳定后按新屏幕重算缩放，
             // 需要时 exec 自身换一个缩放系数（winit 只读取一次环境变量）。
             if auto_scale {
@@ -2236,11 +2262,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut last_scan = Instant::now();
         let mut last_info = String::new();
         loop {
-            let (dir, interval, enabled) = {
+            let (dir, interval) = {
                 let c = cfg_ph.lock().unwrap();
-                (c.photo_dir.clone(), c.photo_interval, c.pages.photos)
+                (c.photo_dir.clone(), c.photo_interval)
             };
-            let visible = enabled && photos_visible_w.load(std::sync::atomic::Ordering::Relaxed);
+            let visible = photos_visible_w.load(std::sync::atomic::Ordering::Relaxed);
             if !visible {
                 was_visible = false;
                 std::thread::sleep(Duration::from_millis(400));
@@ -3224,9 +3250,30 @@ mod tests {
         let p3 = tmp_cfg("panel_default", Some(r#"{}"#));
         let c3 = load_cfg(&p3);
         assert_eq!(c3.info_panel, "switches");
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(&p2);
-        let _ = std::fs::remove_file(&p3);
+        assert_eq!(c3.info_panel_interval, 10);
+        let p4 = tmp_cfg("panel_rotate", Some(r#"{"info_panel":"album","info_panel_interval":0}"#));
+        let c4 = load_cfg(&p4);
+        assert_eq!(c4.info_panel, "album");
+        assert_eq!(c4.info_panel_interval, 3);
+        let p5 = tmp_cfg("panel_notes_rotate", Some(r#"{"info_panel":"todo_notes","info_panel_interval":99999}"#));
+        let c5 = load_cfg(&p5);
+        assert_eq!(c5.info_panel, "todo_notes");
+        assert_eq!(c5.info_panel_interval, 3600);
+        for f in [p, p2, p3, p4, p5] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    #[test]
+    fn photos_needed_for_album_page_or_home_panel() {
+        let mut c = SoluneCfg::default();
+        assert!(photos_needed(5, &c));
+        assert!(!photos_needed(0, &c));
+        c.info_panel = "album".to_string();
+        assert!(photos_needed(0, &c));
+        c.pages.photos = false;
+        assert!(photos_needed(0, &c));
+        assert!(!photos_needed(5, &c));
     }
 
     #[test]

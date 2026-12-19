@@ -23,7 +23,7 @@ def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
             "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
             "resolution": "", "home_switches": [], "home_cols": 2, "home_rows": 4,
-            "info_panel": "switches",
+            "info_panel": "switches", "info_panel_interval": 10,
             "photo_dir": "", "photo_interval": 15,
             "indoor_temp_entity": "", "indoor_humidity_entity": "",
             "countdowns": [],
@@ -88,8 +88,12 @@ def sanitize_cfg(c):
             rows = 4
         cfg["home_cols"], cfg["home_rows"] = cols, rows
         ip = c.get("info_panel")
-        if isinstance(ip, str) and ip in ("switches", "resources", "todos", "notes"):
+        if isinstance(ip, str) and ip in ("switches", "resources", "todos", "notes", "todo_notes", "album"):
             cfg["info_panel"] = ip
+        try:
+            cfg["info_panel_interval"] = max(3, min(3600, int(c.get("info_panel_interval", 10))))
+        except Exception:
+            pass
         pd = c.get("photo_dir")
         if isinstance(pd, str):
             pd = "".join(ch for ch in pd.strip() if ch >= " " and ord(ch) != 127)[:512].strip()
