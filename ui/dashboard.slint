@@ -9,6 +9,7 @@ export struct CamRow { idx: int, name: string, img: image }
 export struct HomeSwitchRow { idx: int, name: string, on: bool, ok: bool }
 export struct CountdownRow { name: string, date_text: string, remain_text: string, days: int }
 export struct HourRow { time: string, temp: string }
+export struct TodoRow { name: string, done: bool }
 
 // ---------- 基础视觉组件 ----------
 component Panel inherits Rectangle {
@@ -827,6 +828,8 @@ export component Dashboard inherits Window {
     in property <[DayRow]> week;
     in property <[DevRow]> devs;
     in property <[HomeSwitchRow]> home_switches;
+    in property <string> info_panel: "switches";
+    in property <[TodoRow]> todo_items;
     in property <[CountdownRow]> countdowns;
     in property <int> home_cols: 2;
     in property <int> home_rows: 4;
@@ -1400,21 +1403,21 @@ export component Dashboard inherits Window {
                             }
                         }
 
-                        // 设备控制（首页可编排开关：未设置的槽位不显示）
-                        if root.home_switches.length > 0: Panel {
+                        // 首页右侧区块：可在设置页选择 设备控制 / 主机资源 / 待办明细 / 便签备忘
+                        Panel {
                             horizontal-stretch: 1;
                             fill: #ffffff0a;
                             VerticalLayout {
                                 padding: 16px;
                                 spacing: 8px;
                                 Text {
-                                    text: "设备控制";
+                                    text: root.info_panel == "resources" ? "主机资源" : (root.info_panel == "todos" ? "待办明细" : (root.info_panel == "notes" ? "便签备忘" : "设备控制"));
                                     font-size: 17px;
                                     font-weight: 600;
                                     color: #dce6f6;
                                     vertical-stretch: 0;
                                 }
-                                tilebox := Rectangle {
+                                if root.info_panel == "switches": tilebox := Rectangle {
                                     width: 100%;
                                     vertical-stretch: 1;
                                     clip: true;
@@ -1422,6 +1425,17 @@ export component Dashboard inherits Window {
                                     property <length> th: Math.min(96px, (tilebox.height - (root.home_rows - 1) * 8px) / root.home_rows);
                                     property <length> gw: tilebox.tw * root.home_cols + (root.home_cols - 1) * 8px;
                                     property <length> gh: tilebox.th * root.home_rows + (root.home_rows - 1) * 8px;
+                                    if root.home_switches.length == 0: Text {
+                                        text: "未配置首页快捷开关";
+                                        x: 0;
+                                        y: 0;
+                                        width: 100%;
+                                        height: 100%;
+                                        font-size: 14px;
+                                        color: #66758f;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                     for s in root.home_switches: HomeSwitchTile {
                                         visible: s.idx < root.home_cols * root.home_rows;
                                         x: (tilebox.width - tilebox.gw) / 2 + (s.idx - Math.floor(s.idx / root.home_cols) * root.home_cols) * (tilebox.tw + 8px);
@@ -1432,6 +1446,158 @@ export component Dashboard inherits Window {
                                         on: s.on;
                                         ok: s.ok;
                                         clicked => { root.home_toggle(s.idx); }
+                                    }
+                                }
+                                if root.info_panel == "resources": Rectangle {
+                                    width: 100%;
+                                    vertical-stretch: 1;
+                                    if root.resources.length == 0: Text {
+                                        text: "暂无主机资源";
+                                        x: 0;
+                                        y: 0;
+                                        width: 100%;
+                                        height: 100%;
+                                        font-size: 14px;
+                                        color: #66758f;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.resources.length > 0: ScrollView {
+                                        vertical-stretch: 1;
+                                        VerticalLayout {
+                                            width: 100%;
+                                            spacing: 6px;
+                                            for r in root.resources: Rectangle {
+                                                height: 52px;
+                                                border-radius: 11px;
+                                                background: r.online ? #ffffff08 : #ffffff04;
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    spacing: 8px;
+                                                    Text {
+                                                        text: r.name;
+                                                        font-size: 14px;
+                                                        font-weight: 600;
+                                                        color: r.online ? #edf3fd : #7d8ba4;
+                                                        horizontal-stretch: 1;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "CPU " + r.cpu_t;
+                                                        font-size: 12px;
+                                                        color: r.cpu_hot ? #ff7b85 : #8edfff;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    Text {
+                                                        text: "内存 " + r.mem_t;
+                                                        font-size: 12px;
+                                                        color: r.mem_hot ? #ff7b85 : #72e3b6;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    Text {
+                                                        text: "磁盘 " + r.disk_t;
+                                                        font-size: 12px;
+                                                        color: r.disk_hot ? #ff7b85 : #ffc66d;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.info_panel == "todos": Rectangle {
+                                    width: 100%;
+                                    vertical-stretch: 1;
+                                    if root.todo_items.length == 0: Text {
+                                        text: "暂无待办事项";
+                                        x: 0;
+                                        y: 0;
+                                        width: 100%;
+                                        height: 100%;
+                                        font-size: 14px;
+                                        color: #66758f;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.todo_items.length > 0: ScrollView {
+                                        vertical-stretch: 1;
+                                        VerticalLayout {
+                                            width: 100%;
+                                            spacing: 6px;
+                                            for t in root.todo_items: Rectangle {
+                                                height: 56px;
+                                                border-radius: 11px;
+                                                background: #ffffff08;
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    padding-top: 6px;
+                                                    padding-bottom: 6px;
+                                                    spacing: 8px;
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        Rectangle {
+                                                            width: 18px;
+                                                            height: 18px;
+                                                            border-radius: 6px;
+                                                            background: t.done ? #5ee6b122 : #ffffff0b;
+                                                            border-width: 1px;
+                                                            border-color: t.done ? #5ee6b166 : #ffffff25;
+                                                            Text {
+                                                                text: t.done ? "✓" : "";
+                                                                font-size: 13px;
+                                                                font-weight: 700;
+                                                                color: #72e3b6;
+                                                                width: 100%;
+                                                                height: 100%;
+                                                                horizontal-alignment: center;
+                                                                vertical-alignment: center;
+                                                            }
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: t.name;
+                                                        font-size: 14px;
+                                                        color: t.done ? #7e8ea8 : #e8f2ff;
+                                                        wrap: word-wrap;
+                                                        max-lines: 2;
+                                                        overflow: elide;
+                                                        horizontal-stretch: 1;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.info_panel == "notes": Rectangle {
+                                    width: 100%;
+                                    vertical-stretch: 1;
+                                    if root.notes_text == "": Text {
+                                        text: "暂无便签备忘";
+                                        x: 0;
+                                        y: 0;
+                                        width: 100%;
+                                        height: 100%;
+                                        font-size: 14px;
+                                        color: #66758f;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.notes_text != "": ScrollView {
+                                        vertical-stretch: 1;
+                                        VerticalLayout {
+                                            width: 100%;
+                                            Text {
+                                                text: root.notes_text;
+                                                width: 100%;
+                                                font-size: 15px;
+                                                color: #dfe9f7;
+                                                wrap: word-wrap;
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1875,7 +2041,7 @@ export component Dashboard inherits Window {
                             spacing: 9px;
 
                             for a in root.acts: Rectangle {
-                                height: a.kind == "media" ? 112px : 64px;
+                                height: a.kind == "media" ? 112px : (a.kind == "todoitem" ? 80px : 64px);
                                 border-radius: 16px;
                                 background: a.kind == "media" ? #ffffff0e : #ffffff09;
                                 border-width: 1px;
@@ -2006,6 +2172,8 @@ export component Dashboard inherits Window {
                                             text: a.label;
                                             font-size: 18px;
                                             color: #e8effa;
+                                            wrap: a.kind == "todoitem" ? word-wrap : no-wrap;
+                                            max-lines: a.kind == "todoitem" ? 2 : 1;
                                             overflow: elide;
                                         }
                                         Text {

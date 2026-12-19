@@ -140,22 +140,33 @@ input[type=range]{flex:1}
      </select>
     </label>
    </div>
-   <div class="pane"><h3>首页快捷开关</h3>
-    <div class="sub">选择显示在首页「设备控制」区的设备，支持开关 / 灯 / 风扇 / 加湿器；留空则不显示。保存后 1–4 秒生效。</div>
-    <label class="row">列数
-     <select id="homeCols">
-      <option value="1">1 列</option><option value="2">2 列</option>
-      <option value="3">3 列</option><option value="4">4 列</option>
+   <div class="pane"><h3>首页右侧区块</h3>
+    <div class="sub">选择信息页底部右侧区块展示的内容，保存后 1–4 秒生效。</div>
+    <label class="row">展示内容
+     <select id="infoPanel">
+      <option value="switches">设备控制（首页快捷开关）</option>
+      <option value="resources">主机资源</option>
+      <option value="todos">待办明细</option>
+      <option value="notes">便签备忘</option>
      </select>
     </label>
-    <label class="row">行数
-     <select id="homeRows">
-      <option value="1">1 行</option><option value="2">2 行</option>
-      <option value="3">3 行</option><option value="4">4 行</option>
-     </select>
-    </label>
-    <div class="sub" id="homeCount"></div>
-    <div id="homeSlots"></div>
+    <div id="homeGridCfg">
+     <div class="sub">设备控制模式下选择显示的设备，支持开关 / 灯 / 风扇 / 加湿器；留空则显示提示。</div>
+     <label class="row">列数
+      <select id="homeCols">
+       <option value="1">1 列</option><option value="2">2 列</option>
+       <option value="3">3 列</option><option value="4">4 列</option>
+      </select>
+     </label>
+     <label class="row">行数
+      <select id="homeRows">
+       <option value="1">1 行</option><option value="2">2 行</option>
+       <option value="3">3 行</option><option value="4">4 行</option>
+      </select>
+     </label>
+     <div class="sub" id="homeCount"></div>
+     <div id="homeSlots"></div>
+    </div>
    </div>
   </section>
 
@@ -459,6 +470,13 @@ input[type=range]{flex:1}
     hcEl.onchange = function(){ applyHomeGrid(); };
     hrEl.onchange = function(){ applyHomeGrid(); };
   }
+  function updateHomePanelMode(){
+    var ip = document.getElementById('infoPanel');
+    var box = document.getElementById('homeGridCfg');
+    if (ip && box) box.style.display = (ip.value === 'switches') ? '' : 'none';
+  }
+  var ipEl = document.getElementById('infoPanel');
+  if (ipEl) ipEl.onchange = updateHomePanelMode;
   function loadCfg(){
     return apiGET('api/config').then(function(d){
       if(!d || !d.ok) return;
@@ -469,6 +487,13 @@ input[type=range]{flex:1}
       });
       document.getElementById('rotate').value = String(c.rotate_seconds);
       document.getElementById('refresh').value = String(c.refresh_seconds);
+      var ipSel = document.getElementById('infoPanel');
+      if (ipSel){
+        var ipv = String(c.info_panel || 'switches');
+        ipSel.value = ipv;
+        if (ipSel.value !== ipv) ipSel.value = 'switches';
+        updateHomePanelMode();
+      }
       document.getElementById('rotation').value = String(c.rotation || 0);
       document.getElementById('auto_brightness').checked = !!c.auto_brightness;
       var stEl = document.getElementById('screen_timeout');
@@ -659,6 +684,7 @@ input[type=range]{flex:1}
                            resolution: document.getElementById('resolution').value || '',
                            weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
                            home_cols: homeCols, home_rows: homeRows,
+                           info_panel: (document.getElementById('infoPanel') || {}).value || 'switches',
                            countdowns: S.sanitizeCountdowns(countdownRows),
                            home_switches: (function(){
                              var out = [];

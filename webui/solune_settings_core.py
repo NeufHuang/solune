@@ -23,6 +23,7 @@ def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
             "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
             "resolution": "", "home_switches": [], "home_cols": 2, "home_rows": 4,
+            "info_panel": "switches",
             "countdowns": [],
             "weather_city": "广州", "weather_lat": 23.1294, "weather_lon": 113.2644}
 
@@ -84,6 +85,9 @@ def sanitize_cfg(c):
         except Exception:
             rows = 4
         cfg["home_cols"], cfg["home_rows"] = cols, rows
+        ip = c.get("info_panel")
+        if isinstance(ip, str) and ip in ("switches", "resources", "todos", "notes"):
+            cfg["info_panel"] = ip
         cds = c.get("countdowns")
         if isinstance(cds, list):
             out_cd = []

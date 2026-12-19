@@ -94,6 +94,7 @@ struct SoluneCfg {
     home_switches: Vec<String>,
     home_cols: u32,
     home_rows: u32,
+    info_panel: String,
     countdowns: Vec<CountdownItem>,
     weather_city: String,
     weather_lat: f64,
@@ -108,6 +109,7 @@ impl Default for SoluneCfg {
             home_switches: Vec::new(),
             home_cols: 2,
             home_rows: 4,
+            info_panel: "switches".to_string(),
             countdowns: Vec::new(),
             weather_city: DEFAULT_WEATHER_CITY.to_string(),
             weather_lat: DEFAULT_LAT,
@@ -132,6 +134,10 @@ impl SoluneCfg {
             .collect();
         self.home_cols = self.home_cols.clamp(1, 4);
         self.home_rows = self.home_rows.clamp(1, 4);
+        self.info_panel = match self.info_panel.trim() {
+            "switches" | "resources" | "todos" | "notes" => self.info_panel.trim().to_string(),
+            _ => "switches".to_string(),
+        };
         self.countdowns = std::mem::take(&mut self.countdowns)
             .into_iter()
             .filter_map(|it| {
@@ -221,6 +227,7 @@ fn apply_cfg(ui: &Dashboard, c: &SoluneCfg) {
     ui.set_weather_place(c.weather_city.as_str().into());
     ui.set_home_cols(c.home_cols as i32);
     ui.set_home_rows(c.home_rows as i32);
+    ui.set_info_panel(c.info_panel.as_str().into());
     apply_countdowns(ui, c);
 }
 
@@ -2390,6 +2397,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Ok(states) = states {
                 let (mut rows, mut map, todo_entities) = build_acts(&states, &quick);
                 let mut tmap: HashMap<i32, (String, String, bool)> = HashMap::new();
+                let mut todo_items: Vec<TodoRow> = Vec::new();
                 {
                     let mut cl = client_a.lock().unwrap();
                     // 待办明细
@@ -2405,6 +2413,10 @@ fn main() -> Result<(), slint::PlatformError> {
                                 let uid = it["uid"].as_str().unwrap_or("").to_string();
                                 let done = it["status"].as_str().unwrap_or("") == "completed";
                                 let idx = rows.len() as i32;
+                                todo_items.push(TodoRow {
+                                    name: summary.as_str().into(),
+                                    done,
+                                });
                                 push_row(
                                     &mut rows,
                                     &mut map,
@@ -2442,6 +2454,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = w.upgrade() {
                             ui.set_acts(ModelRc::new(VecModel::from(rows)));
+                            ui.set_todo_items(ModelRc::new(VecModel::from(todo_items)));
                             ui.set_today_text(today_text.as_str().into());
                             ui.set_notes_text(notes.trim().into());
                         }
@@ -2875,6 +2888,22 @@ mod tests {
         // 当前页被禁用时落到首个启用页
         assert_eq!(c.next_page(1), 0);
         let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn cfg_info_panel_allowlist_and_default() {
+        let p = tmp_cfg("panel", Some(r#"{"info_panel":"todos"}"#));
+        let c = load_cfg(&p);
+        assert_eq!(c.info_panel, "todos");
+        let p2 = tmp_cfg("panel_bad", Some(r#"{"info_panel":"evil"}"#));
+        let c2 = load_cfg(&p2);
+        assert_eq!(c2.info_panel, "switches");
+        let p3 = tmp_cfg("panel_default", Some(r#"{}"#));
+        let c3 = load_cfg(&p3);
+        assert_eq!(c3.info_panel, "switches");
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(&p2);
+        let _ = std::fs::remove_file(&p3);
     }
 
     #[test]
