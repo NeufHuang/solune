@@ -79,16 +79,14 @@ pub fn solar_to_lunar(y: i32, m: u32, d: u32) -> Option<(i32, u32, u32, bool)> {
     let mut is_leap = false;
     let mut lm = 1u32;
     loop {
-        let md = if leap > 0 && lm as u32 == leap && !is_leap {
-            leap_days(ly) as i64
-        } else {
-            month_days(ly, lm) as i64
-        };
+        let md = if is_leap { leap_days(ly) as i64 } else { month_days(ly, lm) as i64 };
         if offset < md { break; }
         offset -= md;
-        if leap > 0 && lm as u32 == leap && !is_leap {
+        // 闰月排在同编号的常规月之后：先过常规月，再进入闰月，过后清掉闰标记
+        if leap > 0 && lm == leap && !is_leap {
             is_leap = true;
         } else {
+            is_leap = false;
             lm += 1;
         }
         if lm > 12 { return None; }
@@ -137,10 +135,13 @@ fn lunar_festival(lm: u32, ld: u32, is_leap: bool, month_len: u32) -> Option<&'s
     Some(match (lm, ld) {
         (1, 1) => "春节",
         (1, 15) => "元宵",
+        (2, 2) => "龙抬头",
         (5, 5) => "端午",
         (7, 7) => "七夕",
+        (7, 15) => "中元",
         (8, 15) => "中秋",
         (9, 9) => "重阳",
+        (12, 8) => "腊八",
         (12, _) if ld == month_len => "除夕",
         _ => return None,
     })
@@ -149,11 +150,12 @@ fn lunar_festival(lm: u32, ld: u32, is_leap: bool, month_len: u32) -> Option<&'s
 /// 生成信息页显示的一行文字：农历 + 节气 + 节日。
 pub fn describe(y: i32, m: u32, d: u32) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some((_, lm, ld, is_leap)) = solar_to_lunar(y, m, d) {
+    if let Some((ly, lm, ld, is_leap)) = solar_to_lunar(y, m, d) {
         let mn = MONTH_CN[(lm - 1) as usize];
         let leap = if is_leap { "闰" } else { "" };
         parts.push(format!("农历{}{}月{}", leap, mn, day_name(ld)));
-        let mlen = if is_leap { leap_days(y) } else { month_days(y, lm) };
+        // 除夕判断要用农历年（公历 1–2 月时农历年可能比公历年小 1），不能用公历年 y
+        let mlen = if is_leap { leap_days(ly) } else { month_days(ly, lm) };
         if let Some(f) = lunar_festival(lm, ld, is_leap, mlen) { parts.push(f.into()); }
     }
     if let Some(j) = jieqi(y, m, d) { parts.push(j.into()); }
@@ -191,5 +193,31 @@ mod tests {
     fn describe_contains_parts() {
         let s = describe(2026, 2, 17);
         assert!(s.contains("春节"), "got {}", s);
+    }
+
+    #[test]
+    fn festivals_and_terms_shown() {
+        // 除夕：2024/2026 春节前一天（跨公历年时曾误用公历年判断腊月天数）
+        assert!(describe(2024, 2, 9).contains("除夕"), "2024 除夕: {} {:?}", describe(2024, 2, 9), solar_to_lunar(2024, 2, 9));
+        assert!(describe(2026, 2, 16).contains("除夕"), "2026 除夕");
+        assert!(describe(2026, 9, 25).contains("中秋"));
+        assert!(describe(2026, 6, 19).contains("端午"));
+        assert!(describe(2026, 10, 1).contains("国庆节"));
+        assert!(describe(2026, 4, 5).contains("清明"));
+        assert!(describe(2026, 12, 22).contains("冬至"));
+    }
+
+    #[test]
+    fn leap_month_keeps_later_festivals() {
+        // 2025 年闰六月：闰月之后的中秋仍应被识别为正常月份，且不显示「闰八月」
+        let (_, m, d, leap) = solar_to_lunar(2025, 10, 6).unwrap();
+        assert_eq!((m, d, leap), (8, 15, false));
+        let s = describe(2025, 10, 6);
+        assert!(s.contains("中秋"), "got {}", s);
+        assert!(!s.contains("闰八"), "got {}", s);
+        // 闰月本身仍应标记为闰月
+        let (_, lm, ld, is_leap) = solar_to_lunar(2025, 7, 25).unwrap();
+        assert!(is_leap, "2025-07-25 应为闰六月初一，got {},{}", lm, ld);
+        assert_eq!((lm, ld), (6, 1));
     }
 }
