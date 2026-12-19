@@ -99,8 +99,8 @@ input[type=range]{flex:1}
   <span class="note">改动保存后 1–4 秒实体屏生效，无需重启</span>
   <span id="saveTip"></span>
   <button id="save">保存</button>
-  <button id="uiBlank" type="button" class="ghost">关闭界面显示</button>
-  <button id="screenOff" type="button" class="ghost">关闭屏幕</button>
+  <button id="uiClose" type="button" class="ghost" title="停止 Solune 界面，回到系统默认显示（可在应用中心重新启动）">关闭界面显示</button>
+  <button id="screenOff" type="button" class="ghost" title="系统级关闭屏幕（DPMS），轻触屏幕唤醒">关闭屏幕</button>
 </header>
 <div id="row">
 <nav id="rail">
@@ -840,10 +840,11 @@ input[type=range]{flex:1}
     tip.textContent = msg;
     setTimeout(function(){ if (tip.textContent === msg) tip.textContent = ''; }, 2500);
   }
-  var uiBlankBtn = document.getElementById('uiBlank');
-  if (uiBlankBtn) uiBlankBtn.addEventListener('click', function(){
-    apiPOST('api/ui/blank', {}).then(function(d){
-      topbarTip((d && d.ok) ? '界面已关闭，轻触实体屏或点按预览唤醒' : '关闭界面失败');
+  var uiCloseBtn = document.getElementById('uiClose');
+  if (uiCloseBtn) uiCloseBtn.addEventListener('click', function(){
+    topbarTip('正在关闭界面并返回系统显示…');
+    apiPOST('api/ui/close', {}).then(function(d){
+      if (!d || !d.ok) topbarTip('关闭界面失败');
     }).catch(function(){ topbarTip('关闭界面失败'); });
   });
   var screenOffBtn = document.getElementById('screenOff');

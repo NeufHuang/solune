@@ -102,21 +102,6 @@ fn clean_ha_url(raw: &str) -> String {
     }
 }
 
-/// 「关闭界面显示」标志文件（由设置页写入；触屏/预览点击后由本进程删除并恢复显示）。
-fn ui_blank_file() -> String {
-    if let Ok(p) = std::env::var("SOLUNE_UI_BLANK_FILE") {
-        if !p.trim().is_empty() {
-            return p;
-        }
-    }
-    let cfg = config_file();
-    let dir = std::path::Path::new(&cfg)
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
-    dir.join("ui_blank").to_string_lossy().to_string()
-}
-
 // ---------------- 运行期配置（fnOS 设置页写入，mtime 热读） ----------------
 #[derive(Clone, serde::Deserialize)]
 #[serde(default)]
@@ -2171,8 +2156,6 @@ fn main() -> Result<(), slint::PlatformError> {
     let mut win_seen: (u32, u32) = (0, 0);
     let mut settle = 2u8;
     let mut scale_checked = false;
-    // 启动时清掉上次残留的「关闭界面显示」标志，避免开机黑屏等待触摸
-    let _ = std::fs::remove_file(ui_blank_file());
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         if let Some(ui) = wk.upgrade() {
@@ -2206,11 +2189,6 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             let c = cfg_timer.lock().unwrap().clone();
-            // 「关闭界面显示」：设置页写入标志文件后显示黑屏，触屏/预览点击唤醒
-            let want_blank = std::path::Path::new(&ui_blank_file()).exists();
-            if want_blank != ui.get_ui_blank() {
-                ui.set_ui_blank(want_blank);
-            }
             // 倒数日按天刷新（跨零点后「还有 N 天」自动更新）
             let today = now.date_naive();
             if today != last_day {
@@ -3223,17 +3201,6 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = cl.call(&dom, "toggle", &eid);
         });
     });
-
-    // 黑屏唤醒：触屏/预览点击后删除标志文件并恢复界面
-    {
-        let wu = ui.as_weak();
-        ui.on_wake_ui(move || {
-            let _ = std::fs::remove_file(ui_blank_file());
-            if let Some(u) = wu.upgrade() {
-                u.set_ui_blank(false);
-            }
-        });
-    }
 
     ui.run()
 }

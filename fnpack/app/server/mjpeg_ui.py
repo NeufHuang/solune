@@ -482,6 +482,20 @@ class Handler(core.SettingsHandler):
         """关闭实体屏（DPMS off），轻触屏幕或点击预览即可唤醒"""
         return dpms_force(True)
 
+    def ui_close(self):
+        """关闭本项目界面显示：稍后停止 fnOS 应用，屏幕回到系统默认显示（VT1）。
+        延迟执行是为了先让 /api/ui/close 的 HTTP 响应返回；应用停止后可在应用中心重新启动。"""
+        try:
+            subprocess.Popen(
+                ["bash", "-c", "sleep 1; /usr/local/bin/appcenter-cli stop solune"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return True
+        except Exception:
+            return False
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path.endswith("/input"):
