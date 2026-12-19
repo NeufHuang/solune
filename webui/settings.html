@@ -433,8 +433,15 @@ input[type=range]{flex:1}
     var STEP = 40;   // 屏幕坐标每 40px 折 1 格滚轮
     function pt(e){
       var r = pv.getBoundingClientRect();
-      return { x: (e.clientX - r.left) * pv.naturalWidth / r.width,
-               y: (e.clientY - r.top) * pv.naturalHeight / r.height };
+      var nw = pv.naturalWidth || 1366, nh = pv.naturalHeight || 768;
+      // #pv 用 object-fit:contain：图像在元素内居中，按实际缩放比与黑边偏移换算
+      var s = Math.min(r.width / nw, r.height / nh);
+      if(!(s > 0)) return { x: 0, y: 0 };
+      var ox = (r.width - nw * s) / 2, oy = (r.height - nh * s) / 2;
+      var x = (e.clientX - r.left - ox) / s;
+      var y = (e.clientY - r.top - oy) / s;
+      return { x: Math.max(0, Math.min(nw, x)),
+               y: Math.max(0, Math.min(nh, y)) };
     }
     pv.addEventListener('pointerdown', function(e){
       if(!pv.naturalWidth || downId !== null) return;
