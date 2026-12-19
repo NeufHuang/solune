@@ -207,7 +207,7 @@ input[type=range]{flex:1}
     // 统计信息
     var totalDevs = groups.filter(function(g){ return g.device_id != null && g.ents.length > 0; }).length;
     var totalEnts = ents.length;
-    var totalFav = ents.filter(function(e){ return entState[e.entity_id]?.fav; }).length;
+    var totalFav = ents.filter(function(e){ return (entState[e.entity_id] || {}).fav; }).length;
     document.getElementById('devCount').textContent = totalDevs + ' 台设备 · 实体 ' + totalEnts + ' · 置顶 ' + totalFav;
 
     groups.forEach(function(g){
@@ -218,7 +218,7 @@ input[type=range]{flex:1}
       var arr = document.createElement('span'); arr.className = 'arr';
       var dname = document.createElement('span'); dname.className = 'dname';
       var dnum = document.createElement('span'); dnum.className = 'dnum';
-      var favCount = g.ents.filter(function(e){ return entState[e.entity_id]?.fav; }).length;
+      var favCount = g.ents.filter(function(e){ return (entState[e.entity_id] || {}).fav; }).length;
       dname.textContent = g.name;
       dnum.textContent = g.ents.length + ' 项 · 置顶 ' + favCount;
       drow.appendChild(arr); drow.appendChild(dname); drow.appendChild(dnum);
