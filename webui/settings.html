@@ -241,7 +241,16 @@ input[type=range]{flex:1}
         ck.onchange = function(){ st.show = ck.checked; };
         var star = document.createElement('button'); star.className='star';
         star.textContent = st.fav ? '★' : '☆';
-        star.onclick = function(ev){ ev.stopPropagation(); st.fav = !st.fav; star.textContent = st.fav ? '★' : '☆'; renderEnts(); };
+        star.onclick = function(ev){
+          ev.stopPropagation();
+          st.fav = !st.fav; star.textContent = st.fav ? '★' : '☆';
+          // 只更新计数，不重绘列表（避免收起已展开的设备组）
+          var favCount = g.ents.filter(function(x){ return (entState[x.entity_id] || {}).fav; }).length;
+          dnum.textContent = g.ents.length + ' 项 · 置顶 ' + favCount;
+          var favTotal = ents.filter(function(x){ return (entState[x.entity_id] || {}).fav; }).length;
+          document.getElementById('devCount').textContent =
+            totalDevs + ' 台设备 · 实体 ' + totalEnts + ' · 置顶 ' + favTotal;
+        };
         var nm = document.createElement('span'); nm.className='nm'; nm.textContent = e.name;
         var id = document.createElement('span'); id.className='id'; id.textContent = e.entity_id;
         row.appendChild(ck); row.appendChild(star); row.appendChild(nm); row.appendChild(id);
