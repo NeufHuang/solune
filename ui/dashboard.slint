@@ -291,41 +291,54 @@ component HomeSwitchTile inherits Rectangle {
     in property <bool> ok: false;
     callback clicked();
 
-    border-radius: 13px;
-    background: root.ok && root.on ? #6dd6ff1c : #ffffff08;
+    border-radius: 14px;
+    background: !root.ok ? #ffffff05 : (root.on ? #6dd6ff26 : #ffffff08);
     border-width: 1px;
-    border-color: root.ok && root.on ? #6dd6ff55 : #ffffff12;
+    border-color: !root.ok ? #ffffff0a : (root.on ? #6dd6ffb0 : #ffffff14);
 
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: 14px;
         padding-right: 12px;
-        spacing: 8px;
+        spacing: 10px;
         VerticalLayout {
+            horizontal-stretch: 1;
             alignment: center;
-            Rectangle {
-                width: 9px;
-                height: 9px;
-                border-radius: 5px;
-                background: !root.ok ? #55627a : (root.on ? #6dd6ff : #72809b);
+            spacing: 1px;
+            Text {
+                text: root.label;
+                font-size: 15px;
+                font-weight: root.on ? 700 : 500;
+                color: !root.ok ? #6f7c95 : (root.on ? #f4fbff : #c1cee2);
+                overflow: elide;
+            }
+            Text {
+                text: !root.ok ? "离线" : (root.on ? "已开启" : "已关闭");
+                font-size: 12px;
+                color: !root.ok ? #6f7c95 : (root.on ? #8ee4ff : #7d8ba4);
             }
         }
-        Text {
-            text: root.label;
-            font-size: 15px;
-            font-weight: root.on ? 600 : 400;
-            color: !root.ok ? #6f7c95 : (root.on ? #edf3fd : #c1cee2);
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: !root.ok ? "" : (root.on ? "开" : "关");
-            font-size: 13px;
-            color: root.on ? #8ee4ff : #7c8aa4;
-            vertical-alignment: center;
+        Rectangle {
+            width: 46px;
+            height: 26px;
+            border-radius: 13px;
+            background: !root.ok ? #ffffff0b : (root.on ? #6dd6ff : #ffffff16);
+            border-width: 1px;
+            border-color: !root.ok ? #ffffff12 : (root.on ? #a8e9ff88 : #ffffff1c);
+            Rectangle {
+                x: !root.ok ? 3px : (root.on ? parent.width - 23px : 3px);
+                y: 3px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: !root.ok ? #55627a : (root.on ? #061521 : #c8d5e8);
+                animate x { duration: 160ms; }
+            }
         }
     }
-    TouchArea { clicked => { root.clicked(); } }
+    TouchArea {
+        enabled: root.ok;
+        clicked => { root.clicked(); }
+    }
 }
 
 // 图标播控按钮（Path 绘制，不依赖字体是否有媒体控制符号）

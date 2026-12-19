@@ -2403,6 +2403,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let now_eid_poll = now_eid.clone();
     let out_dev = outdoor_arc.clone();
     let cfg_dev = cfg_arc.clone();
+    let home_dirty = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let home_dirty_poll = home_dirty.clone();
     std::thread::spawn(move || {
         let mut last_tok_mtime = mtime(&token_file());
         let mut last_area_ts: i64 = 0;
@@ -2458,7 +2460,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         .iter()
                         .map(|s| format!("{}|{}|{}|{}\n", s.idx, s.name, s.on, s.ok))
                         .collect();
-                    let home_changed = last_home_sig.as_deref() != Some(home_sig.as_str());
+                    let force_home = home_dirty_poll.swap(false, std::sync::atomic::Ordering::Relaxed);
+                    let home_changed = force_home || last_home_sig.as_deref() != Some(home_sig.as_str());
                     if home_changed {
                         last_home_sig = Some(home_sig);
                     }
@@ -3065,10 +3068,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // 首页 8 个快捷开关：按槽位取配置实体并 toggle
+    // 首页快捷开关：按槽位取配置实体并 toggle；先本地乐观翻转高亮，下一轮 HA 轮询校准
     let client_h = client.clone();
     let cfg_h = cfg_arc.clone();
     let lt = last_touch.clone();
+    let wht = ui.as_weak();
+    let home_dirty_cb = home_dirty.clone();
     ui.on_home_toggle(move |idx: i32| {
         touch_now(&lt);
         let eid = {
@@ -3079,6 +3084,23 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(dom) = eid.split('.').next() else { return };
         if !matches!(dom, "switch" | "input_boolean" | "light" | "fan" | "humidifier") {
             return;
+        }
+        // 乐观更新本地开关模型（无效/离线项不翻转）
+        if let Some(u) = wht.upgrade() {
+            let model = u.get_home_switches();
+            let mut rows: Vec<HomeSwitchRow> = model.iter().collect();
+            let mut changed = false;
+            for r in rows.iter_mut() {
+                if r.idx == idx && r.ok {
+                    r.on = !r.on;
+                    changed = true;
+                    break;
+                }
+            }
+            if changed {
+                u.set_home_switches(ModelRc::new(VecModel::from(rows)));
+                home_dirty_cb.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         let dom = dom.to_string();
         let c = client_h.clone();
