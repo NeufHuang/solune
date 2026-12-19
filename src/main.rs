@@ -2465,6 +2465,8 @@ fn main() -> Result<(), slint::PlatformError> {
             0 => "media_previous_track",
             1 => "media_play_pause",
             2 => "media_next_track",
+            3 => "volume_down",
+            4 => "volume_up",
             _ => return,
         };
         let c = client_np.clone();

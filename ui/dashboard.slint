@@ -323,21 +323,23 @@ component HomeSwitchTile inherits Rectangle {
 // 图标播控按钮（Path 绘制，不依赖字体是否有媒体控制符号）
 component NpBtn inherits Rectangle {
     in property <length> bw: 42px;
+    in property <length> bh: 42px;
+    in property <length> icon: 20px;
     in property <bool> hot: false;
     in property <string> commands;
     callback clicked();
 
     width: root.bw;
-    height: 42px;
-    border-radius: 21px;
+    height: root.bh;
+    border-radius: root.bh / 2;
     background: root.hot ? #6dd6ff : #ffffff14;
     border-width: 1px;
     border-color: root.hot ? #a8e9ff66 : #ffffff1a;
     Path {
-        x: (parent.width - 20px) / 2;
-        y: (parent.height - 20px) / 2;
-        width: 20px;
-        height: 20px;
+        x: (parent.width - root.icon) / 2;
+        y: (parent.height - root.icon) / 2;
+        width: root.icon;
+        height: root.icon;
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.commands;
@@ -930,12 +932,32 @@ export component Dashboard inherits Window {
                                     Rectangle {
                                         horizontal-stretch: 1;
                                     }
-                                    if root.np_show: Text {
-                                        text: root.np_volume;
-                                        font-size: 18px;
-                                        font-weight: 600;
-                                        color: #8ee4ff;
-                                        vertical-alignment: center;
+                                    if root.np_show: VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            NpBtn {
+                                                bw: 34px;
+                                                bh: 34px;
+                                                icon: 16px;
+                                                commands: "M 5 11 H 19 V 13 H 5 Z";
+                                                clicked => { root.np_ctl(3); }
+                                            }
+                                            Text {
+                                                text: root.np_volume;
+                                                font-size: 18px;
+                                                font-weight: 600;
+                                                color: #8ee4ff;
+                                                vertical-alignment: center;
+                                            }
+                                            NpBtn {
+                                                bw: 34px;
+                                                bh: 34px;
+                                                icon: 16px;
+                                                commands: "M 11 5 H 13 V 11 H 19 V 13 H 13 V 19 H 11 V 13 H 5 V 11 H 11 Z";
+                                                clicked => { root.np_ctl(4); }
+                                            }
+                                        }
                                     }
                                 }
                                 Text {
