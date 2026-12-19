@@ -208,9 +208,13 @@ fn fetch_beszel_http(rest: &str) -> Result<Value, ProbeError> {
 /// ssh 直拉 beszel 官方 agent（legacy 分支：非 beszel 版本串客户端 → 一次性 JSON）。
 /// 除 ConnectTimeout 外另有硬超时：连上后 agent 不返回时杀子进程，避免卡住整轮轮询。
 fn fetch_beszel_ssh(addr: &str, timeout: Duration) -> Result<Value, ProbeError> {
+    fetch_beszel_ssh_with(addr, timeout, "ssh")
+}
+
+fn fetch_beszel_ssh_with(addr: &str, timeout: Duration, ssh_bin: &str) -> Result<Value, ProbeError> {
     let (host, port) = ssh_addr(addr).ok_or(ProbeError::InvalidUrl)?;
     let key = beszel_key_file();
-    let mut child = Command::new("ssh")
+    let mut child = Command::new(ssh_bin)
         .arg("-i")
         .arg(&key)
         .arg("-p")
@@ -241,6 +245,15 @@ fn fetch_beszel_ssh(addr: &str, timeout: Duration) -> Result<Value, ProbeError> 
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| ProbeError::Ssh)?;
+    // 边等子进程退出边读 stdout：输出超过管道缓冲（64KB）时若先等退出会互锁到超时。
+    let stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(mut s) = stdout {
+            let _ = s.read_to_end(&mut out);
+        }
+        out
+    });
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -249,6 +262,7 @@ fn fetch_beszel_ssh(addr: &str, timeout: Duration) -> Result<Value, ProbeError> 
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = reader.join();
                     return Err(ProbeError::Timeout);
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -256,18 +270,14 @@ fn fetch_beszel_ssh(addr: &str, timeout: Duration) -> Result<Value, ProbeError> 
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return Err(ProbeError::Ssh);
             }
         }
     };
+    let out = reader.join().unwrap_or_default();
     if !status.success() {
         return Err(ProbeError::Ssh);
-    }
-    let mut out = Vec::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        if stdout.read_to_end(&mut out).is_err() {
-            return Err(ProbeError::Ssh);
-        }
     }
     serde_json::from_slice(&out).map_err(|_| ProbeError::Parse)
 }
@@ -691,5 +701,28 @@ mod tests {
 
         let ssh = probe_row("ssh死", "beszel+ssh://127.0.0.1:1");
         assert!(!ssh.online);
+    }
+
+    #[test]
+    fn fetch_beszel_ssh_drains_large_stdout() {
+        let dir = std::env::temp_dir().join(format!("solune_fake_ssh_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pad = "x".repeat(100 * 1024);
+        let body = format!("{{\"info\":{{\"cpu\":1.5}},\"pad\":\"{}\"}}", pad);
+        let script = dir.join("ssh");
+        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s' '{}'\n", body)).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let res = fetch_beszel_ssh_with(
+            "127.0.0.1:65535",
+            Duration::from_secs(3),
+            script.to_string_lossy().as_ref(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let v = res.expect("超过管道缓冲的输出应正常读完");
+        assert_eq!(v["info"]["cpu"].as_f64(), Some(1.5));
     }
 }
