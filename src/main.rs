@@ -376,7 +376,7 @@ mod provider {
                 "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}\
 &current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m\
 &daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset\
-&timezone=Asia%2FShanghai&forecast_days=6&hourly=temperature_2m&forecast_hours=6",
+&timezone=Asia%2FShanghai&forecast_days=6&hourly=temperature_2m&forecast_hours=24",
                 self.lat, self.lon
             );
             let v: serde_json::Value = ureq::get(&url)
@@ -464,7 +464,7 @@ mod provider {
             if let Some(h) = v.get("hourly") {
                 let times = h["time"].as_array().cloned().unwrap_or_default();
                 let temps = h["temperature_2m"].as_array().cloned().unwrap_or_default();
-                for i in 0..times.len().min(temps.len()).min(6) {
+                for i in 0..times.len().min(temps.len()).min(24) {
                     let hh = times[i].as_str().unwrap_or("").get(11..13).unwrap_or("");
                     let tv = temps[i].as_f64().unwrap_or(0.0);
                     hourly.push(HourRow {
