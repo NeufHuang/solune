@@ -678,6 +678,7 @@ fn build_home_switches(
 struct ClockMedia {
     title: String,
     sub: String,
+    volume: String,
     playing: bool,
     eid: String,
 }
@@ -783,6 +784,20 @@ fn find_clock_media(
         } else {
             format!("{} · {}", state_txt, artist)
         };
+        // 音量优先取控制实体的 volume_level（0..1），其次 speaker.volume（0..100）
+        let vol = ctl["attributes"]["volume_level"]
+            .as_f64()
+            .or_else(|| ctl["attributes"]["speaker.volume"].as_f64().map(|v| v / 100.0))
+            .or_else(|| members.iter().find_map(|e| e["attributes"]["volume_level"].as_f64()))
+            .or_else(|| {
+                members
+                    .iter()
+                    .find_map(|e| e["attributes"]["speaker.volume"].as_f64().map(|v| v / 100.0))
+            });
+        let volume = match vol {
+            Some(v) => format!("音量 {:.0}%", v.clamp(0.0, 1.0) * 100.0),
+            None => "音量 --".to_string(),
+        };
         let score = (
             if playing { 0u8 } else { 1u8 },
             if has_real_title { 0u8 } else { 1u8 },
@@ -793,6 +808,7 @@ fn find_clock_media(
                 ClockMedia {
                     title,
                     sub,
+                    volume,
                     playing,
                     eid,
                 },
@@ -2173,9 +2189,15 @@ fn main() -> Result<(), slint::PlatformError> {
                         .as_ref()
                         .map(|m| m.eid.clone())
                         .unwrap_or_default();
-                    let (np_show, np_title, np_sub, np_playing) = match &now_media {
-                        Some(m) => (true, m.title.clone(), m.sub.clone(), m.playing),
-                        None => (false, String::new(), String::new(), false),
+                    let (np_show, np_title, np_sub, np_volume, np_playing) = match &now_media {
+                        Some(m) => (
+                            true,
+                            m.title.clone(),
+                            m.sub.clone(),
+                            m.volume.clone(),
+                            m.playing,
+                        ),
+                        None => (false, String::new(), String::new(), String::new(), false),
                     };
 
                     let status = format!("HA 已连接 · {} 更新", Local::now().format("%H:%M"));
@@ -2196,6 +2218,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_np_show(np_show);
                             ui.set_np_title(np_title.as_str().into());
                             ui.set_np_sub(np_sub.as_str().into());
+                            ui.set_np_volume(np_volume.as_str().into());
                             ui.set_np_playing(np_playing);
                             ui.set_status_text(status.as_str().into());
                             ui.set_status_bad(false);
@@ -2992,7 +3015,7 @@ mod tests {
     #[test]
     fn clock_media_pairs_miot_control_with_dlna_title() {
         let states = vec![
-            json!({"entity_id":"media_player.xiaomi_speaker_play_control","state":"playing","attributes":{"friendly_name":"Mi AI Speaker Pro Play Control","media_title":"","supported_features":4343357}}),
+            json!({"entity_id":"media_player.xiaomi_speaker_play_control","state":"playing","attributes":{"friendly_name":"Mi AI Speaker Pro Play Control","media_title":"","volume_level":0.3,"supported_features":4343357}}),
             json!({"entity_id":"media_player.living_room_speaker","state":"playing","attributes":{"friendly_name":"小爱音箱","media_title":"风云","media_artist":"","supported_features":508478}}),
             json!({"entity_id":"media_player.living_tv","state":"playing","attributes":{"friendly_name":"客厅电视","media_title":"轻音乐电台","supported_features":1}}),
         ];
@@ -3017,6 +3040,7 @@ mod tests {
         assert_eq!(m.title.as_str(), "风云");
         assert!(m.playing);
         assert_eq!(m.sub.as_str(), "播放中");
+        assert_eq!(m.volume.as_str(), "音量 30%");
 
         // 暂停也显示；全部空闲/不可用/只剩电视时隐藏
         let mut paused = states.clone();
