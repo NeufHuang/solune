@@ -8,6 +8,7 @@ export struct ActRow { idx: int, label: string, sub: string, act: bool, kind: st
 export struct CamRow { idx: int, name: string, img: image }
 export struct HomeSwitchRow { idx: int, name: string, on: bool, ok: bool }
 export struct CountdownRow { name: string, date_text: string, remain_text: string, days: int }
+export struct HourRow { time: string, temp: string }
 
 // ---------- 基础视觉组件 ----------
 component Panel inherits Rectangle {
@@ -745,7 +746,7 @@ export component Dashboard inherits Window {
     in property <string> m1: "";
     in property <string> m2: "";
     in property <string> aqi: "";
-    in property <string> hourly_text: "";
+    in property <[HourRow]> hourly;
     in property <string> indoor_text: "";
     in property <string> today_text: "";
     in property <string> lunar_text: "";
@@ -1014,7 +1015,7 @@ export component Dashboard inherits Window {
                                     spacing: 8px;
                                     Text {
                                         text: root.weather_place;
-                                        font-size: 16px;
+                                        font-size: 18px;
                                         font-weight: 600;
                                         color: #7bdcff;
                                         vertical-alignment: center;
@@ -1022,14 +1023,14 @@ export component Dashboard inherits Window {
                                     }
                                     Text {
                                         text: root.cond;
-                                        font-size: 18px;
+                                        font-size: 20px;
                                         font-weight: 600;
                                         color: #dce9fb;
                                         vertical-alignment: center;
                                     }
                                     Text {
                                         text: root.aqi;
-                                        font-size: 12px;
+                                        font-size: 13px;
                                         color: #7bdcff;
                                         horizontal-stretch: 1;
                                         horizontal-alignment: right;
@@ -1041,7 +1042,7 @@ export component Dashboard inherits Window {
                                     spacing: 14px;
                                     Text {
                                         text: root.temp;
-                                        font-size: 68px;
+                                        font-size: 76px;
                                         font-weight: 700;
                                         color: #f4f8ff;
                                     }
@@ -1051,30 +1052,56 @@ export component Dashboard inherits Window {
                                         spacing: 4px;
                                         Text {
                                             text: root.m1;
-                                            font-size: 14px;
-                                            color: #93a4c0;
-                                            overflow: elide;
+                                            font-size: 16px;
+                                            color: #a7b6cf;
+                                            wrap: word-wrap;
                                         }
                                         Text {
                                             text: root.m2;
-                                            font-size: 14px;
-                                            color: #93a4c0;
-                                            overflow: elide;
+                                            font-size: 16px;
+                                            color: #a7b6cf;
+                                            wrap: word-wrap;
                                         }
                                     }
                                 }
                                 Text {
                                     text: root.indoor_text;
-                                    font-size: 14px;
+                                    font-size: 16px;
                                     color: #72e3b6;
                                     overflow: elide;
                                 }
                                 Text {
-                                    text: root.hourly_text;
-                                    font-size: 13px;
-                                    color: #9eb0cc;
-                                    wrap: word-wrap;
-                                    overflow: elide;
+                                    text: "逐小时";
+                                    font-size: 12px;
+                                    color: #7e8ea8;
+                                }
+                                if root.hourly.length > 0: HorizontalLayout {
+                                    spacing: 6px;
+                                    for h in root.hourly: Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 48px;
+                                        border-radius: 10px;
+                                        background: #ffffff08;
+                                        border-width: 1px;
+                                        border-color: #ffffff10;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 0px;
+                                            Text {
+                                                text: h.time;
+                                                font-size: 12px;
+                                                color: #8fa4c4;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: h.temp;
+                                                font-size: 17px;
+                                                font-weight: 600;
+                                                color: #e8f2ff;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

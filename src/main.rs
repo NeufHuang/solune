@@ -256,7 +256,7 @@ struct Snapshot {
     m1: String,
     m2: String,
     aqi: String,
-    hourly_text: String,
+    hourly: Vec<HourRow>,
     fcast: Vec<FcastRow>,
     humidity: f64,
     sunrise_h: f64,
@@ -290,7 +290,7 @@ fn hhmm_to_h(s: &str) -> f64 {
 
 mod provider {
     use super::{hhmm_to_h, weekday_cn, wmo, Snapshot};
-    use crate::FcastRow;
+    use crate::{FcastRow, HourRow};
     use chrono::Datelike;
     use std::time::Duration;
 
@@ -392,19 +392,18 @@ mod provider {
                 }
                 s
             };
-            // 逐小时
-            let mut hourly_text = String::new();
+            // 逐小时（最多未来 6 小时，拆成小时/温度两段供卡片网格显示）
+            let mut hourly: Vec<HourRow> = Vec::new();
             if let Some(h) = v.get("hourly") {
                 let times = h["time"].as_array().cloned().unwrap_or_default();
                 let temps = h["temperature_2m"].as_array().cloned().unwrap_or_default();
-                let mut parts: Vec<String> = Vec::new();
                 for i in 0..times.len().min(temps.len()).min(6) {
                     let hh = times[i].as_str().unwrap_or("").get(11..13).unwrap_or("");
                     let tv = temps[i].as_f64().unwrap_or(0.0);
-                    parts.push(format!("{}时{:.0}\u{00b0}", hh, tv));
-                }
-                if !parts.is_empty() {
-                    hourly_text = format!("逐小时  {}", parts.join("   "));
+                    hourly.push(HourRow {
+                        time: format!("{}时", hh).into(),
+                        temp: format!("{:.0}\u{00b0}", tv).into(),
+                    });
                 }
             }
             Ok(Snapshot {
@@ -413,7 +412,7 @@ mod provider {
                 m1,
                 m2,
                 aqi,
-                hourly_text,
+                hourly,
                 fcast,
                 humidity: hum,
                 sunrise_h: hhmm_to_h(&sunrise),
@@ -1458,7 +1457,7 @@ fn apply_weather(ui: &Dashboard, s: &Snapshot) {
     ui.set_m1(s.m1.as_str().into());
     ui.set_m2(s.m2.as_str().into());
     ui.set_aqi(s.aqi.as_str().into());
-    ui.set_hourly_text(s.hourly_text.as_str().into());
+    ui.set_hourly(ModelRc::new(VecModel::from(s.hourly.clone())));
     ui.set_fcast(ModelRc::new(VecModel::from(s.fcast.clone())));
 }
 
@@ -1470,7 +1469,7 @@ fn clear_weather(ui: &Dashboard) {
     ui.set_m1("".into());
     ui.set_m2("".into());
     ui.set_aqi("".into());
-    ui.set_hourly_text("".into());
+    ui.set_hourly(ModelRc::new(VecModel::from(Vec::new())));
     ui.set_fcast(ModelRc::new(VecModel::from(Vec::new())));
 }
 
