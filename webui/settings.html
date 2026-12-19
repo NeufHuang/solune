@@ -29,10 +29,10 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .tab{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:10px;border:1px solid transparent;color:#8b98b2;cursor:pointer;font-size:14px;background:none;text-align:left;width:100%}
 #rail.collapsed .tab{justify-content:center;padding:10px 0}
 #rail.collapsed .tab .txt{display:none}
-.tab .ico{width:16px;height:16px;border-radius:5px;background:#ffffff10;display:inline-block;flex:0 0 auto}
+.tab .ico{width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.tab .ico svg{width:16px;height:16px;display:block;stroke:currentColor;fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
 .tab:hover{color:#b7c4dc}
 .tab.active{background:var(--ac-soft);border-color:var(--ac-line);color:var(--ac-tx)}
-.tab.active .ico{background:var(--ac);opacity:.9}
 #rail .spacer{flex:1 1 auto}
 #collapseBtn{background:none;border:none;color:var(--dim);cursor:pointer;
   padding:9px;border-radius:8px;display:flex;align-items:center;justify-content:center}
@@ -97,10 +97,10 @@ input[type=range]{flex:1}
 </header>
 <div id="row">
 <nav id="rail">
-  <button class="tab active" data-t="pages" title="页面编排"><span class="ico"></span><span class="txt">页面编排</span></button>
-  <button class="tab" data-t="screen" title="屏幕"><span class="ico"></span><span class="txt">屏幕</span></button>
-  <button class="tab" data-t="hosts" title="资源主机"><span class="ico"></span><span class="txt">资源主机</span></button>
-  <button class="tab" data-t="devices" title="设备名单"><span class="ico"></span><span class="txt">设备名单</span></button>
+  <button class="tab active" data-t="pages" title="页面编排"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg></span><span class="txt">页面编排</span></button>
+  <button class="tab" data-t="screen" title="屏幕"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="8" rx="1.5"/><path d="M5 13.5h6M8 10.5v3"/></svg></span><span class="txt">屏幕</span></button>
+  <button class="tab" data-t="hosts" title="资源主机"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg></span><span class="txt">资源主机</span></button>
+  <button class="tab" data-t="devices" title="设备名单"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3h8M5.5 8h8M5.5 13h8M2.5 3h.01M2.5 8h.01M2.5 13h.01"/></svg></span><span class="txt">设备名单</span></button>
   <div class="spacer"></div>
   <button id="collapseBtn" type="button" title="收起 / 展开">
     <svg viewBox="0 0 16 16"><path d="M10 3 L5 8 L10 13" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
