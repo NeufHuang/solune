@@ -5,7 +5,7 @@
   else { root.SoluneSettings = factory(); }
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
-  var PAGE_KEYS = ['info', 'devices', 'resources', 'life', 'monitor'];
+  var PAGE_KEYS = ['info', 'devices', 'resources', 'life', 'monitor', 'photos'];
 
   // 天气地区预置（名称 + 经纬度，坐标保留 4 位小数；设置页选项值 = 名称|纬度|经度）
   var WEATHER_CITIES = [

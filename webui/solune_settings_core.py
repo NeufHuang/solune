@@ -13,7 +13,7 @@ HOSTS_FILE = os.environ.get("SOLUNE_HOSTS_FILE", "/var/apps/solune/var/kiosk_hos
 TOKEN_FILE = os.environ.get("SOLUNE_TOKEN_FILE", "/var/apps/solune/var/ha_refresh_token")
 HA_URL = os.environ.get("SOLUNE_HA_URL", "http://127.0.0.1:8123").rstrip("/")
 
-PAGE_KEYS = ("info", "devices", "resources", "life", "monitor")
+PAGE_KEYS = ("info", "devices", "resources", "life", "monitor", "photos")
 TOGGLE_DOMAINS = ("switch", "input_boolean", "fan", "humidifier", "media_player", "cover", "light")
 SENSOR_CLASSES = ("temperature", "humidity", "power", "energy", "battery", "illuminance",
                   "carbon_dioxide", "pm25", "voltage", "current")
@@ -24,6 +24,7 @@ def default_cfg():
             "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
             "resolution": "", "home_switches": [], "home_cols": 2, "home_rows": 4,
             "info_panel": "switches",
+            "photo_dir": "", "photo_interval": 15,
             "countdowns": [],
             "weather_city": "广州", "weather_lat": 23.1294, "weather_lon": 113.2644}
 
@@ -88,6 +89,14 @@ def sanitize_cfg(c):
         ip = c.get("info_panel")
         if isinstance(ip, str) and ip in ("switches", "resources", "todos", "notes"):
             cfg["info_panel"] = ip
+        pd = c.get("photo_dir")
+        if isinstance(pd, str):
+            pd = "".join(ch for ch in pd.strip() if ch >= " " and ord(ch) != 127)[:512].strip()
+            cfg["photo_dir"] = pd
+        try:
+            cfg["photo_interval"] = max(3, min(3600, int(c.get("photo_interval", 15))))
+        except Exception:
+            pass
         cds = c.get("countdowns")
         if isinstance(cds, list):
             out_cd = []

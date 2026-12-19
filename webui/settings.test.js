@@ -63,8 +63,8 @@ t('collectLists 用户取消置顶 → 移出 favorites', () => {
 });
 
 t('sanitizePages 缺失键默认 true，全关强制 info', () => {
-  assert.deepStrictEqual(S.sanitizePages({}), { info: true, devices: true, resources: true, life: true, monitor: true });
-  const alloff = S.sanitizePages({ info: false, devices: false, resources: false, life: false, monitor: false });
+  assert.deepStrictEqual(S.sanitizePages({}), { info: true, devices: true, resources: true, life: true, monitor: true, photos: true });
+  const alloff = S.sanitizePages({ info: false, devices: false, resources: false, life: false, monitor: false, photos: false });
   assert.strictEqual(alloff.info, true, '全关时 info 兜底');
 });
 

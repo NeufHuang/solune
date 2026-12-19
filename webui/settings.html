@@ -105,6 +105,7 @@ input[type=range]{flex:1}
   <button class="tab active" data-t="pages" title="页面编排"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg></span><span class="txt">页面编排</span></button>
   <button class="tab" data-t="weather" title="天气"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M12.6 3.4l-1 1M4.4 11.6l-1 1"/></svg></span><span class="txt">天气</span></button>
   <button class="tab" data-t="countdown" title="倒数日"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5 1.8v2.4M11 1.8v2.4"/></svg></span><span class="txt">倒数日</span></button>
+  <button class="tab" data-t="photos" title="相册"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><circle cx="5.5" cy="6" r="1.2"/><path d="M2 11.5l3.5-3 2.5 2 2-1.5 4 3"/></svg></span><span class="txt">相册</span></button>
   <button class="tab" data-t="screen" title="屏幕"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="8" rx="1.5"/><path d="M5 13.5h6M8 10.5v3"/></svg></span><span class="txt">屏幕</span></button>
   <button class="tab" data-t="hosts" title="资源主机"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg></span><span class="txt">资源主机</span></button>
   <button class="tab" data-t="devices" title="设备名单"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3h8M5.5 8h8M5.5 13h8M2.5 3h.01M2.5 8h.01M2.5 13h.01"/></svg></span><span class="txt">设备名单</span></button>
@@ -124,6 +125,7 @@ input[type=range]{flex:1}
     <label class="row"><input type="checkbox" id="p_resources"> 资源页</label>
     <label class="row"><input type="checkbox" id="p_life"> 生活页</label>
     <label class="row"><input type="checkbox" id="p_monitor"> 监控页</label>
+    <label class="row"><input type="checkbox" id="p_photos"> 相册页</label>
     <label class="row">自动轮播
      <select id="rotate">
       <option value="0">不轮播</option><option value="10">10 秒</option>
@@ -185,6 +187,19 @@ input[type=range]{flex:1}
     <div class="sub">最多 12 个；日期格式 YYYY-MM-DD，勾选「每年」按周年循环（生日 / 纪念日）。保存后 1–4 秒在信息页显示。</div>
     <div id="countdowns"></div>
     <div style="margin-top:8px"><button id="addCountdown" type="button" class="add">+ 添加倒数日</button></div>
+   </div>
+  </section>
+
+  <section id="t-photos" class="tabpane" hidden>
+   <div class="pane"><h3>相册轮播</h3>
+    <div class="sub">填写存放照片的目录绝对路径（会扫描子目录），支持 jpg / jpeg / png / webp / bmp / gif；留空则相册页显示未配置提示。</div>
+    <label class="row">相册目录
+     <input type="text" id="photoDir" style="flex:1;min-width:0" placeholder="/vol1/1000/Photos">
+    </label>
+    <label class="row">轮播间隔
+     <input type="number" id="photoInterval" min="3" max="3600" step="1" style="width:90px"> 秒
+    </label>
+    <div class="sub">保存后切到「相册」页即开始轮播；只在相册页可见时加载图片。</div>
    </div>
   </section>
 
@@ -494,6 +509,14 @@ input[type=range]{flex:1}
         if (ipSel.value !== ipv) ipSel.value = 'switches';
         updateHomePanelMode();
       }
+      var pdEl = document.getElementById('photoDir');
+      if (pdEl) pdEl.value = String(c.photo_dir || '');
+      var piEl = document.getElementById('photoInterval');
+      if (piEl){
+        var piv = parseInt(c.photo_interval, 10);
+        if (!(piv >= 3 && piv <= 3600)) piv = 15;
+        piEl.value = String(piv);
+      }
       document.getElementById('rotation').value = String(c.rotation || 0);
       document.getElementById('auto_brightness').checked = !!c.auto_brightness;
       var stEl = document.getElementById('screen_timeout');
@@ -685,6 +708,11 @@ input[type=range]{flex:1}
                            weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
                            home_cols: homeCols, home_rows: homeRows,
                            info_panel: (document.getElementById('infoPanel') || {}).value || 'switches',
+                           photo_dir: ((document.getElementById('photoDir') || {}).value || '').trim(),
+                           photo_interval: (function(){
+                             var v = parseInt((document.getElementById('photoInterval') || {}).value, 10);
+                             return (v >= 3 && v <= 3600) ? v : 15;
+                           })(),
                            countdowns: S.sanitizeCountdowns(countdownRows),
                            home_switches: (function(){
                              var out = [];

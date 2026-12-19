@@ -71,10 +71,11 @@ struct PagesCfg {
     resources: bool,
     life: bool,
     monitor: bool,
+    photos: bool,
 }
 impl Default for PagesCfg {
     fn default() -> Self {
-        Self { info: true, devices: true, resources: true, life: true, monitor: true }
+        Self { info: true, devices: true, resources: true, life: true, monitor: true, photos: true }
     }
 }
 #[derive(Clone, serde::Deserialize, Default)]
@@ -95,6 +96,8 @@ struct SoluneCfg {
     home_cols: u32,
     home_rows: u32,
     info_panel: String,
+    photo_dir: String,
+    photo_interval: u64,
     countdowns: Vec<CountdownItem>,
     weather_city: String,
     weather_lat: f64,
@@ -110,6 +113,8 @@ impl Default for SoluneCfg {
             home_cols: 2,
             home_rows: 4,
             info_panel: "switches".to_string(),
+            photo_dir: String::new(),
+            photo_interval: 15,
             countdowns: Vec::new(),
             weather_city: DEFAULT_WEATHER_CITY.to_string(),
             weather_lat: DEFAULT_LAT,
@@ -121,7 +126,7 @@ impl SoluneCfg {
     fn sanitize(mut self) -> Self {
         // 全关时兜底保留信息页，避免黑屏
         if !(self.pages.info || self.pages.devices || self.pages.resources
-            || self.pages.life || self.pages.monitor)
+            || self.pages.life || self.pages.monitor || self.pages.photos)
         {
             self.pages.info = true;
         }
@@ -138,6 +143,16 @@ impl SoluneCfg {
             "switches" | "resources" | "todos" | "notes" => self.info_panel.trim().to_string(),
             _ => "switches".to_string(),
         };
+        self.photo_dir = self
+            .photo_dir
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(512)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        self.photo_interval = self.photo_interval.clamp(3, 3600);
         self.countdowns = std::mem::take(&mut self.countdowns)
             .into_iter()
             .filter_map(|it| {
@@ -188,6 +203,7 @@ impl SoluneCfg {
         if self.pages.resources { v.push(2); }
         if self.pages.life { v.push(3); }
         if self.pages.monitor { v.push(4); }
+        if self.pages.photos { v.push(5); }
         v
     }
     fn next_page(&self, cur: i32) -> i32 {
@@ -224,6 +240,7 @@ fn apply_cfg(ui: &Dashboard, c: &SoluneCfg) {
     ui.set_page_resources_enabled(c.pages.resources);
     ui.set_page_life_enabled(c.pages.life);
     ui.set_page_monitor_enabled(c.pages.monitor);
+    ui.set_page_photos_enabled(c.pages.photos);
     ui.set_weather_place(c.weather_city.as_str().into());
     ui.set_home_cols(c.home_cols as i32);
     ui.set_home_rows(c.home_rows as i32);
@@ -233,6 +250,50 @@ fn apply_cfg(ui: &Dashboard, c: &SoluneCfg) {
 
 fn home_slot_count(c: &SoluneCfg) -> usize {
     (c.home_cols * c.home_rows) as usize
+}
+
+/// 递归列出相册目录里的图片路径（最多 4 层、2000 张，按文件名排序）。
+fn list_photos(dir: &str) -> Vec<String> {
+    fn walk(p: &std::path::Path, depth: usize, out: &mut Vec<String>) {
+        if depth > 4 || out.len() >= 2000 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(p) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            if out.len() >= 2000 {
+                break;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            let path = e.path();
+            if ft.is_dir() {
+                walk(&path, depth + 1, out);
+            } else if ft.is_file() {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "bmp" | "gif") {
+                    if let Some(s) = path.to_str() {
+                        out.push(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let d = dir.trim();
+    if d.is_empty() {
+        return out;
+    }
+    walk(std::path::Path::new(d), 0, &mut out);
+    out
 }
 fn touch_now(lt: &std::sync::atomic::AtomicI64) {
     lt.store(Local::now().timestamp(), std::sync::atomic::Ordering::Relaxed);
@@ -1891,6 +1952,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
     ));
+    let photos_visible = Arc::new(std::sync::atomic::AtomicBool::new(
+        ui.get_page() == 5 && initial_cfg.pages.photos,
+    ));
     // 天气地区：配置热读发现坐标变化时，通知天气线程立即重取
     let (weather_tx, weather_rx) = std::sync::mpsc::channel::<(f64, f64)>();
     let initial_weather_loc = (initial_cfg.weather_lat, initial_cfg.weather_lon);
@@ -1907,6 +1971,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let cfg_timer = cfg_arc.clone();
     let touch_timer = last_touch.clone();
     let res_visible_timer = res_visible.clone();
+    let photos_visible_timer = photos_visible.clone();
     let weather_tx_timer = weather_tx.clone();
     let mut last_weather_loc = initial_weather_loc;
     let mut last_cfg_m = mtime(&config_file());
@@ -1960,6 +2025,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             res_visible_timer.store(
                 ui.get_page() == 2 && c.pages.resources,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            photos_visible_timer.store(
+                ui.get_page() == 5 && c.pages.photos,
                 std::sync::atomic::Ordering::Relaxed,
             );
             // 分辨率/旋转变化会改变全屏窗口的物理尺寸；等尺寸稳定后按新屏幕重算缩放，
@@ -2036,6 +2105,123 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // 相册轮播线程：只在相册页可见且启用时加载照片
+    let w_ph = ui.as_weak();
+    let cfg_ph = cfg_arc.clone();
+    let photos_visible_w = photos_visible.clone();
+    std::thread::spawn(move || {
+        let mut last_dir: Option<String> = None;
+        let mut last_interval: u64 = 0;
+        let mut photos: Vec<String> = Vec::new();
+        let mut idx: usize = 0;
+        let mut next_at = Instant::now();
+        let mut was_visible = false;
+        let mut last_scan = Instant::now();
+        let mut last_info = String::new();
+        loop {
+            let (dir, interval, enabled) = {
+                let c = cfg_ph.lock().unwrap();
+                (c.photo_dir.clone(), c.photo_interval, c.pages.photos)
+            };
+            let visible = enabled && photos_visible_w.load(std::sync::atomic::Ordering::Relaxed);
+            if !visible {
+                was_visible = false;
+                std::thread::sleep(Duration::from_millis(400));
+                continue;
+            }
+            let now = Instant::now();
+            if !was_visible {
+                was_visible = true;
+                next_at = now;
+                last_info.clear();
+            }
+            let dir_changed = last_dir.as_deref() != Some(dir.as_str());
+            let rescan =
+                dir_changed || (photos.is_empty() && last_scan.elapsed() >= Duration::from_secs(5));
+            if rescan {
+                last_scan = now;
+                last_dir = Some(dir.clone());
+                let fresh = list_photos(&dir);
+                if dir_changed || fresh != photos {
+                    photos = fresh;
+                    idx = 0;
+                    last_info.clear();
+                    next_at = now;
+                }
+            }
+            if interval != last_interval {
+                if last_interval != 0 {
+                    let soon = now + Duration::from_secs(interval);
+                    if next_at > soon {
+                        next_at = soon;
+                    }
+                }
+                last_interval = interval;
+            }
+            if photos.is_empty() {
+                let info = if dir.is_empty() {
+                    "未配置相册目录，请在设置页「相册」中填写".to_string()
+                } else {
+                    format!("目录中没有图片：{}", dir)
+                };
+                if info != last_info {
+                    last_info = info.clone();
+                    let w = w_ph.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.set_photo_has(false);
+                            ui.set_photo_name("".into());
+                            ui.set_photo_info(info.as_str().into());
+                        }
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                continue;
+            }
+            if now >= next_at {
+                let total = photos.len();
+                let path = photos[idx].clone();
+                let name = std::path::Path::new(&path)
+                    .strip_prefix(&dir)
+                    .ok()
+                    .and_then(|x| x.to_str())
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        std::path::Path::new(&path)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .to_string()
+                    });
+                let info = format!("{} / {} · 每 {} 秒切换", idx + 1, total, interval);
+                last_info = info.clone();
+                let w = w_ph.clone();
+                // slint::Image 不是 Send，图片解码必须放在事件循环闭包里执行（与摄像头一致）
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        match slint::Image::load_from_path(std::path::Path::new(&path)) {
+                            Ok(img) => {
+                                ui.set_photo_img(img);
+                                ui.set_photo_name(name.as_str().into());
+                                ui.set_photo_info(info.as_str().into());
+                                ui.set_photo_has(true);
+                            }
+                            Err(e) => {
+                                eprintln!("photo load failed {path}: {e}");
+                                ui.set_photo_has(false);
+                                ui.set_photo_info(format!("图片无法加载：{name}").as_str().into());
+                            }
+                        }
+                    }
+                });
+                idx = (idx + 1) % total;
+                next_at = now + Duration::from_secs(interval);
+            }
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    });
+
     // 翻页（触摸重置轮播计时）
     let wd0 = ui.as_weak();
     let lt = last_touch.clone();
@@ -2075,6 +2261,14 @@ fn main() -> Result<(), slint::PlatformError> {
         touch_now(&lt);
         if let Some(u) = wmon.upgrade() {
             u.set_page(4);
+        }
+    });
+    let wph0 = ui.as_weak();
+    let lt = last_touch.clone();
+    ui.on_open_photos(move || {
+        touch_now(&lt);
+        if let Some(u) = wph0.upgrade() {
+            u.set_page(5);
         }
     });
 
@@ -2849,7 +3043,7 @@ mod tests {
 
     #[test]
     fn cfg_all_pages_off_forces_info() {
-        let p = tmp_cfg("alloff", Some(r#"{"pages":{"info":false,"devices":false,"resources":false,"life":false,"monitor":false}}"#));
+        let p = tmp_cfg("alloff", Some(r#"{"pages":{"info":false,"devices":false,"resources":false,"life":false,"monitor":false,"photos":false}}"#));
         let c = load_cfg(&p);
         assert!(c.pages.info, "全关时必须兜底保留信息页");
         assert!(!c.pages.devices);
@@ -2874,14 +3068,14 @@ mod tests {
     fn cfg_partial_pages_default_true() {
         let p = tmp_cfg("partial", Some(r#"{"pages":{"resources":false}}"#));
         let c = load_cfg(&p);
-        assert!(c.pages.info && c.pages.devices && c.pages.life && c.pages.monitor);
+        assert!(c.pages.info && c.pages.devices && c.pages.life && c.pages.monitor && c.pages.photos);
         assert!(!c.pages.resources);
         let _ = std::fs::remove_file(&p);
     }
 
     #[test]
     fn cfg_next_page_cycles_enabled_only() {
-        let p = tmp_cfg("cycle", Some(r#"{"pages":{"info":true,"devices":false,"resources":true,"life":false,"monitor":false}}"#));
+        let p = tmp_cfg("cycle", Some(r#"{"pages":{"info":true,"devices":false,"resources":true,"life":false,"monitor":false,"photos":false}}"#));
         let c = load_cfg(&p);
         assert_eq!(c.next_page(0), 2);
         assert_eq!(c.next_page(2), 0);
@@ -2904,6 +3098,43 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&p2);
         let _ = std::fs::remove_file(&p3);
+    }
+
+    #[test]
+    fn cfg_photos_page_and_album_fields() {
+        let p = tmp_cfg(
+            "photos",
+            Some(r#"{"pages":{"info":true,"devices":false,"resources":false,"life":false,"monitor":false,"photos":true},"photo_dir":"  /tmp/album  ","photo_interval":0}"#),
+        );
+        let c = load_cfg(&p);
+        assert!(c.pages.photos);
+        assert_eq!(c.photo_dir, "/tmp/album");
+        assert_eq!(c.photo_interval, 3);
+        assert_eq!(c.next_page(0), 5);
+        assert_eq!(c.next_page(5), 0);
+        let p2 = tmp_cfg("photos_max", Some(r#"{"photo_interval":99999}"#));
+        assert_eq!(load_cfg(&p2).photo_interval, 3600);
+        let _ = std::fs::remove_file(&p);
+        let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn list_photos_filters_extensions_and_recurses() {
+        let base = std::env::temp_dir().join(format!("solune_album_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::create_dir_all(base.join(".hidden")).unwrap();
+        for n in ["a.jpg", "b.PNG", "c.txt", "sub/d.webp", ".hidden/e.jpg"] {
+            std::fs::write(base.join(n), b"x").unwrap();
+        }
+        let out = list_photos(base.to_str().unwrap());
+        let names: Vec<String> = out
+            .iter()
+            .map(|p| std::path::Path::new(p).strip_prefix(&base).unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["a.jpg".to_string(), "b.PNG".to_string(), "sub/d.webp".to_string()]);
+        assert!(list_photos("").is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

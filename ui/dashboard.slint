@@ -121,6 +121,7 @@ component SideNav inherits Rectangle {
     in property <bool> resources_enabled: true;
     in property <bool> life_enabled: true;
     in property <bool> monitor_enabled: true;
+    in property <bool> photos_enabled: true;
     callback go(int);
 
     width: 92px;
@@ -195,6 +196,12 @@ component SideNav inherits Rectangle {
             label: "监控";
             active: root.current == 4;
             clicked => { root.go(4); }
+        }
+        if root.photos_enabled: NavItem {
+            glyph: "▣";
+            label: "相册";
+            active: root.current == 5;
+            clicked => { root.go(5); }
         }
     }
 }
@@ -844,6 +851,11 @@ export component Dashboard inherits Window {
     in property <bool> page_resources_enabled: true;
     in property <bool> page_life_enabled: true;
     in property <bool> page_monitor_enabled: true;
+    in property <bool> page_photos_enabled: true;
+    in property <image> photo_img;
+    in property <string> photo_name: "";
+    in property <string> photo_info: "";
+    in property <bool> photo_has: false;
     in property <string> dev_count_text: "共 0 个";
     in property <float> dev_page_height: 0.0;
     // 宽屏自适应：资源卡片与摄像头按列网格铺满内容区，避免固定宽度两侧大留白
@@ -877,6 +889,7 @@ export component Dashboard inherits Window {
     callback open_resources();
     callback open_life();
     callback open_monitor();
+    callback open_photos();
     callback back_info();
     callback act(int);
     callback act2(int);
@@ -910,12 +923,14 @@ export component Dashboard inherits Window {
             resources_enabled: root.page_resources_enabled;
             life_enabled: root.page_life_enabled;
             monitor_enabled: root.page_monitor_enabled;
+            photos_enabled: root.page_photos_enabled;
             go(p) => {
                 if p == 0 { root.back_info(); }
                 if p == 1 { root.open_devices(); }
                 if p == 2 { root.open_resources(); }
                 if p == 3 { root.open_life(); }
                 if p == 4 { root.open_monitor(); }
+                if p == 5 { root.open_photos(); }
             }
         }
 
@@ -2298,6 +2313,79 @@ export component Dashboard inherits Window {
                                     cam_img: c.img;
                                     opened(idx) => { root.focus_cam(idx); }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            // ================= 相册页 =================
+            if root.page == 5 && root.page_photos_enabled: Rectangle {
+                width: 100%;
+                height: 100%;
+                background: transparent;
+                VerticalLayout {
+                    padding: 20px;
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    spacing: 14px;
+
+                    PageHeader {
+                        title: "相册";
+                        subtitle: root.photo_info == "" ? "相册轮播" : root.photo_info;
+                        status_text: root.status_text;
+                        status_bad: root.status_bad;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        border-radius: 18px;
+                        background: #050912;
+                        border-width: 1px;
+                        border-color: #ffffff14;
+                        clip: true;
+
+                        if root.photo_has: Image {
+                            width: 100%;
+                            height: 100%;
+                            source: root.photo_img;
+                            image-fit: contain;
+                        }
+                        if !root.photo_has: VerticalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            Text {
+                                text: "相册";
+                                font-size: 28px;
+                                font-weight: 600;
+                                color: #dce6f6;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: root.photo_info == "" ? "尚未配置相册目录" : root.photo_info;
+                                font-size: 15px;
+                                color: #8fa4c4;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.photo_has: Rectangle {
+                            x: 16px;
+                            y: parent.height - 50px;
+                            width: parent.width - 32px;
+                            height: 32px;
+                            border-radius: 10px;
+                            background: #00000066;
+                            Text {
+                                x: 12px;
+                                y: 0;
+                                width: parent.width - 24px;
+                                height: 100%;
+                                text: root.photo_name;
+                                font-size: 13px;
+                                color: #e8f2ff;
+                                vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
