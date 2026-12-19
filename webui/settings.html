@@ -180,6 +180,16 @@ input[type=range]{flex:1}
     </label>
     <div class="sub" id="weatherNow" style="margin:0"></div>
    </div>
+   <div class="pane"><h3>室内温湿度</h3>
+    <div class="sub">自动：有效数字、排除演示实体、优先「客厅」区域；湿度自动跟随温度计同设备（再同区域）。无可用温度计时，信息页只显示室外天气温湿度。</div>
+    <label class="row">室内温度计
+     <select id="indoorTemp" style="flex:1;min-width:0"></select>
+    </label>
+    <label class="row">室内湿度计
+     <select id="indoorHumidity" style="flex:1;min-width:0"></select>
+    </label>
+    <div class="sub">室内温度显示按所选温度计；室外温湿度始终取天气来源（Open-Meteo）。</div>
+   </div>
   </section>
 
   <section id="t-countdown" class="tabpane" hidden>
@@ -282,6 +292,7 @@ input[type=range]{flex:1}
   var ents = [];        // [{entity_id,name,domain,state}]
   var devices = [];     // [{device_id,name}]
   var searchKeyword = '';
+  var indoorTempVal = '', indoorHumidityVal = '';
   var entState = {};    // eid -> {show,fav}（含磁盘初始值，保证未交互实体不丢）
   var diskFav = [], diskHid = [];
   var homeSwitchVals = [];   // 首页 16 个开关槽位：entity_id 或空字符串
@@ -492,6 +503,51 @@ input[type=range]{flex:1}
   }
   var ipEl = document.getElementById('infoPanel');
   if (ipEl) ipEl.onchange = updateHomePanelMode;
+  function sensorOptions(cls){
+    var out = [];
+    (ents || []).forEach(function(e){
+      if (!e || e.domain !== 'sensor' || e.device_class !== cls) return;
+      var nm = String(e.name || e.entity_id || '');
+      if (nm.indexOf('演示') >= 0 || nm.toLowerCase().indexOf('demo') >= 0) return;
+      out.push(e);
+    });
+    return out;
+  }
+  function fillIndoorSelect(id, items, cur, autoLabel){
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = '';
+    var auto = document.createElement('option');
+    auto.value = '';
+    auto.textContent = autoLabel;
+    el.appendChild(auto);
+    var found = !cur;
+    items.forEach(function(e){
+      var op = document.createElement('option');
+      op.value = e.entity_id;
+      op.textContent = (e.name || e.entity_id) + ' · ' + (e.state || '');
+      if (e.entity_id === cur) found = true;
+      el.appendChild(op);
+    });
+    if (cur && !found){
+      var op2 = document.createElement('option');
+      op2.value = cur;
+      op2.textContent = cur + '（当前不可用或未列出）';
+      el.appendChild(op2);
+    }
+    el.value = cur || '';
+  }
+  function renderIndoorSelects(){
+    fillIndoorSelect('indoorTemp', sensorOptions('temperature'), indoorTempVal,
+      '自动（有效数字、非演示、优先客厅）');
+    fillIndoorSelect('indoorHumidity', sensorOptions('humidity'), indoorHumidityVal,
+      '自动（跟随温度计同设备/同区域）');
+  }
+  var indoorTempEl = document.getElementById('indoorTemp');
+  var indoorHumEl = document.getElementById('indoorHumidity');
+  if (indoorTempEl) indoorTempEl.onchange = function(){ indoorTempVal = indoorTempEl.value || ''; };
+  if (indoorHumEl) indoorHumEl.onchange = function(){ indoorHumidityVal = indoorHumEl.value || ''; };
+
   function loadCfg(){
     return apiGET('api/config').then(function(d){
       if(!d || !d.ok) return;
@@ -569,6 +625,9 @@ input[type=range]{flex:1}
         wcEl.value = wantVal;
         updateWeatherNow();
       }
+      indoorTempVal = String(c.indoor_temp_entity || '');
+      indoorHumidityVal = String(c.indoor_humidity_entity || '');
+      renderIndoorSelects();
       homeSwitchVals = [];
       var hs = c.home_switches || [];
       for (var hi = 0; hi < 16; hi++) homeSwitchVals[hi] = hs[hi] || '';
@@ -594,6 +653,7 @@ input[type=range]{flex:1}
       if(d && d.ok && d.entities){
         ents = d.entities;
         devices = d.devices || [];
+        renderIndoorSelects();
         // 绑定搜索事件
         document.getElementById('devSearch').oninput = function(e){
           searchKeyword = e.target.value.trim();
@@ -708,6 +768,8 @@ input[type=range]{flex:1}
                            weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
                            home_cols: homeCols, home_rows: homeRows,
                            info_panel: (document.getElementById('infoPanel') || {}).value || 'switches',
+                           indoor_temp_entity: ((document.getElementById('indoorTemp') || {}).value || ''),
+                           indoor_humidity_entity: ((document.getElementById('indoorHumidity') || {}).value || ''),
                            photo_dir: ((document.getElementById('photoDir') || {}).value || '').trim(),
                            photo_interval: (function(){
                              var v = parseInt((document.getElementById('photoInterval') || {}).value, 10);

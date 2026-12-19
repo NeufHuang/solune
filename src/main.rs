@@ -98,6 +98,8 @@ struct SoluneCfg {
     info_panel: String,
     photo_dir: String,
     photo_interval: u64,
+    indoor_temp_entity: String,
+    indoor_humidity_entity: String,
     countdowns: Vec<CountdownItem>,
     weather_city: String,
     weather_lat: f64,
@@ -115,6 +117,8 @@ impl Default for SoluneCfg {
             info_panel: "switches".to_string(),
             photo_dir: String::new(),
             photo_interval: 15,
+            indoor_temp_entity: String::new(),
+            indoor_humidity_entity: String::new(),
             countdowns: Vec::new(),
             weather_city: DEFAULT_WEATHER_CITY.to_string(),
             weather_lat: DEFAULT_LAT,
@@ -153,6 +157,8 @@ impl SoluneCfg {
             .trim()
             .to_string();
         self.photo_interval = self.photo_interval.clamp(3, 3600);
+        self.indoor_temp_entity = clean_sensor_entity(&self.indoor_temp_entity);
+        self.indoor_humidity_entity = clean_sensor_entity(&self.indoor_humidity_entity);
         self.countdowns = std::mem::take(&mut self.countdowns)
             .into_iter()
             .filter_map(|it| {
@@ -250,6 +256,117 @@ fn apply_cfg(ui: &Dashboard, c: &SoluneCfg) {
 
 fn home_slot_count(c: &SoluneCfg) -> usize {
     (c.home_cols * c.home_rows) as usize
+}
+
+/// 合法的 sensor 实体 ID；非法/空返回空串（自动选择）。
+fn clean_sensor_entity(s: &str) -> String {
+    let t = s.trim();
+    if t.len() > 7
+        && t.len() <= 128
+        && t.starts_with("sensor.")
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    {
+        t.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn is_demo_sensor(e: &serde_json::Value) -> bool {
+    let eid = e["entity_id"].as_str().unwrap_or("").to_lowercase();
+    let name = e["attributes"]["friendly_name"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase();
+    name.contains("演示") || name.contains("demo") || eid.contains("demo")
+}
+
+fn valid_reading(e: &serde_json::Value, class: &str) -> bool {
+    let eid = e["entity_id"].as_str().unwrap_or("");
+    if !eid.starts_with("sensor.") {
+        return false;
+    }
+    if e["attributes"]["device_class"].as_str().unwrap_or("") != class {
+        return false;
+    }
+    if is_demo_sensor(e) {
+        return false;
+    }
+    let st = e["state"].as_str().unwrap_or("").trim();
+    matches!(st.parse::<f64>(), Ok(v) if v.is_finite())
+}
+
+fn fmt_reading(e: &serde_json::Value, fallback_unit: &str) -> String {
+    let st = e["state"].as_str().unwrap_or("").trim();
+    let unit = e["attributes"]["unit_of_measurement"]
+        .as_str()
+        .unwrap_or(fallback_unit);
+    format!("{}{}", st, unit)
+}
+
+/// 室内温湿度选择：
+/// - 手动指定时只接受该实体且必须有效（有效数字、非演示）；无效则不显示室内。
+/// - 自动：有效数字、非演示；温度优先「客厅」区域，否则第一个有效温度计；
+///   湿度优先同一 device_id，其次同区域。
+fn pick_indoor(
+    states: &[serde_json::Value],
+    metas: &HashMap<String, EntityMeta>,
+    temp_pref: &str,
+    hum_pref: &str,
+) -> Option<(String, String)> {
+    let temp = if !temp_pref.is_empty() {
+        states.iter().find(|e| {
+            e["entity_id"].as_str() == Some(temp_pref) && valid_reading(e, "temperature")
+        })
+    } else {
+        let mut fallback: Option<&serde_json::Value> = None;
+        let mut living: Option<&serde_json::Value> = None;
+        for e in states {
+            if !valid_reading(e, "temperature") {
+                continue;
+            }
+            let eid = e["entity_id"].as_str().unwrap_or("");
+            let area = metas.get(eid).map(|m| m.area.as_str()).unwrap_or("");
+            if area.contains("客厅") {
+                living = Some(e);
+                break;
+            }
+            if fallback.is_none() {
+                fallback = Some(e);
+            }
+        }
+        living.or(fallback)
+    };
+    let temp = temp?;
+    let temp_eid = temp["entity_id"].as_str().unwrap_or("");
+    let temp_meta = metas.get(temp_eid);
+    let hum = if !hum_pref.is_empty() {
+        states.iter().find(|e| {
+            e["entity_id"].as_str() == Some(hum_pref) && valid_reading(e, "humidity")
+        })
+    } else {
+        let mut same_dev: Option<&serde_json::Value> = None;
+        let mut same_area: Option<&serde_json::Value> = None;
+        for e in states {
+            if !valid_reading(e, "humidity") {
+                continue;
+            }
+            let eid = e["entity_id"].as_str().unwrap_or("");
+            if let (Some(tm), Some(hm)) = (temp_meta, metas.get(eid)) {
+                if !tm.device_id.is_empty() && tm.device_id == hm.device_id {
+                    same_dev = Some(e);
+                    break;
+                }
+                if same_area.is_none() && !tm.area.is_empty() && tm.area == hm.area {
+                    same_area = Some(e);
+                }
+            }
+        }
+        same_dev.or(same_area)
+    };
+    let hum_text = hum.map(|e| fmt_reading(e, "%")).unwrap_or_default();
+    Some((fmt_reading(temp, "°C"), hum_text))
 }
 
 /// 递归列出相册目录里的图片路径（最多 4 层、2000 张，按文件名排序）。
@@ -2386,26 +2503,16 @@ fn main() -> Result<(), slint::PlatformError> {
                         last_events.insert(eid.to_string(), st);
                     }
 
-                    // 室内外温湿度
+                    // 室内外温湿度（室外来自天气源；室内按设置选择或自动筛选）
                     let (ot, oh) = out_dev.lock().unwrap().clone();
-                    let mut indoor: Option<(String, String)> = None;
-                    for e in &states {
-                        let eid = e["entity_id"].as_str().unwrap_or("");
-                        if eid.split('.').next().unwrap_or("") != "sensor" {
-                            continue;
-                        }
-                        let dc = e["attributes"]["device_class"].as_str().unwrap_or("");
-                        if dc == "temperature" && indoor.is_none() {
-                            let v = e["state"].as_str().unwrap_or("");
-                            indoor = Some((format!("{}{}", v, e["attributes"]["unit_of_measurement"].as_str().unwrap_or("°C")), String::new()));
-                        } else if dc == "humidity" {
-                            if let Some((_, h)) = indoor.as_mut() {
-                                if h.is_empty() {
-                                    *h = format!("{}{}", e["state"].as_str().unwrap_or(""), e["attributes"]["unit_of_measurement"].as_str().unwrap_or("%"));
-                                }
-                            }
-                        }
-                    }
+                    let (indoor_temp_pref, indoor_hum_pref) = {
+                        let cfg = cfg_dev.lock().unwrap();
+                        (
+                            cfg.indoor_temp_entity.clone(),
+                            cfg.indoor_humidity_entity.clone(),
+                        )
+                    };
+                    let indoor = pick_indoor(&states, &areas, &indoor_temp_pref, &indoor_hum_pref);
                     let indoor_text = match indoor {
                         Some((t, h)) => {
                             let mut s = format!("室内 {}{}", t, if h.is_empty() { String::new() } else { format!(" {}", h) });
@@ -3116,6 +3223,63 @@ mod tests {
         assert_eq!(load_cfg(&p2).photo_interval, 3600);
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn indoor_auto_prefers_living_room_and_same_device_humidity() {
+        let s = |eid: &str, st: &str, name: &str, dc: &str, unit: &str| {
+            json!({"entity_id": eid, "state": st, "attributes": {"friendly_name": name, "device_class": dc, "unit_of_measurement": unit}})
+        };
+        let states = vec![
+            s("sensor.demo_temp", "22.5", "演示-客厅温度", "temperature", "°C"),
+            s("sensor.demo_hum", "55", "演示-客厅湿度", "humidity", "%"),
+            s("sensor.bad_temp", "unavailable", "净化器温度", "temperature", "°C"),
+            s("sensor.bed_temp", "14.1", "卧室温度计", "temperature", "°C"),
+            s("sensor.bed_hum", "67", "卧室湿度", "humidity", "%"),
+            s("sensor.living_temp", "15.8", "客厅温度计", "temperature", "°C"),
+            s("sensor.living_hum", "59", "客厅湿度", "humidity", "%"),
+        ];
+        let mut metas: HashMap<String, EntityMeta> = HashMap::new();
+        let mut add = |eid: &str, area: &str, dev: &str| {
+            metas.insert(
+                eid.to_string(),
+                EntityMeta {
+                    area: area.to_string(),
+                    device_id: dev.to_string(),
+                    device_name: String::new(),
+                    mac: String::new(),
+                },
+            );
+        };
+        add("sensor.demo_temp", "", "");
+        add("sensor.demo_hum", "", "");
+        add("sensor.bad_temp", "", "dev_purifier");
+        add("sensor.bed_temp", "卧室", "dev_bed");
+        add("sensor.bed_hum", "卧室", "dev_bed");
+        add("sensor.living_temp", "客厅", "dev_living");
+        add("sensor.living_hum", "客厅", "dev_living");
+        let (t, h) = pick_indoor(&states, &metas, "", "").unwrap();
+        assert_eq!(t, "15.8°C");
+        assert_eq!(h, "59%");
+        // 手动选卧室温度计，湿度自动跟随同一设备
+        let (t, h) = pick_indoor(&states, &metas, "sensor.bed_temp", "").unwrap();
+        assert_eq!(t, "14.1°C");
+        assert_eq!(h, "67%");
+        // 演示实体/不可用实体不作为自动候选；手动选无效则无室内显示
+        assert!(pick_indoor(&states, &metas, "sensor.demo_temp", "").is_none());
+        assert!(pick_indoor(&states, &metas, "sensor.bad_temp", "").is_none());
+    }
+
+    #[test]
+    fn cfg_indoor_entities_sanitize() {
+        let p = tmp_cfg(
+            "indoor_cfg",
+            Some(r#"{"indoor_temp_entity":" sensor.living_temp ","indoor_humidity_entity":"light.bad"}"#),
+        );
+        let c = load_cfg(&p);
+        assert_eq!(c.indoor_temp_entity, "sensor.living_temp");
+        assert_eq!(c.indoor_humidity_entity, "");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

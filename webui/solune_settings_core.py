@@ -25,6 +25,7 @@ def default_cfg():
             "resolution": "", "home_switches": [], "home_cols": 2, "home_rows": 4,
             "info_panel": "switches",
             "photo_dir": "", "photo_interval": 15,
+            "indoor_temp_entity": "", "indoor_humidity_entity": "",
             "countdowns": [],
             "weather_city": "广州", "weather_lat": 23.1294, "weather_lon": 113.2644}
 
@@ -97,6 +98,16 @@ def sanitize_cfg(c):
             cfg["photo_interval"] = max(3, min(3600, int(c.get("photo_interval", 15))))
         except Exception:
             pass
+        def _clean_sensor(v):
+            if not isinstance(v, str):
+                return ""
+            v = v.strip()
+            if (7 < len(v) <= 128 and v.startswith("sensor.")
+                    and all(ch.isascii() and (ch.isalnum() or ch in "._") for ch in v)):
+                return v
+            return ""
+        cfg["indoor_temp_entity"] = _clean_sensor(c.get("indoor_temp_entity", ""))
+        cfg["indoor_humidity_entity"] = _clean_sensor(c.get("indoor_humidity_entity", ""))
         cds = c.get("countdowns")
         if isinstance(cds, list):
             out_cd = []
@@ -473,6 +484,8 @@ def filter_entities(states):
             continue
         ent = {"entity_id": eid, "name": attrs.get("friendly_name", eid),
                 "domain": dom, "state": st}
+        if dom == "sensor":
+            ent["device_class"] = attrs.get("device_class", "")
         # 附加device_id（如果存在）
         if "device_id" in attrs:
             ent["device_id"] = attrs["device_id"]
