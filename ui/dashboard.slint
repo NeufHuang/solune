@@ -725,6 +725,7 @@ export component Dashboard inherits Window {
     in property <[DayRow]> week;
     in property <[DevRow]> devs;
     in property <[HomeSwitchRow]> home_switches;
+    in property <[HomeSwitchRow]> home_switches_r;
     in property <[ResRow]> resources;
     in property <string> resource_status_text: "";
     in property <bool> resource_status_bad: false;
@@ -1091,8 +1092,8 @@ export component Dashboard inherits Window {
                             }
                         }
 
-                        // 设备控制（首页 8 个可编排开关）
-                        Panel {
+                        // 设备控制（首页可编排开关：未设置的槽位不显示）
+                        if root.home_switches.length > 0 || root.home_switches_r.length > 0: Panel {
                             horizontal-stretch: 1;
                             fill: #ffffff0a;
                             VerticalLayout {
@@ -1105,74 +1106,33 @@ export component Dashboard inherits Window {
                                     color: #dce6f6;
                                     vertical-stretch: 0;
                                 }
-                                if root.home_switches.length > 0: VerticalLayout {
+                                HorizontalLayout {
                                     spacing: 8px;
-                                    HorizontalLayout {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        vertical-stretch: 1;
+                                        alignment: start;
                                         spacing: 8px;
-                                        HomeSwitchTile {
+                                        for s in root.home_switches: HomeSwitchTile {
                                             horizontal-stretch: 1;
-                                            label: root.home_switches[0].name;
-                                            on: root.home_switches[0].on;
-                                            ok: root.home_switches[0].ok;
-                                            clicked => { root.home_toggle(root.home_switches[0].idx); }
-                                        }
-                                        HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: root.home_switches[1].name;
-                                            on: root.home_switches[1].on;
-                                            ok: root.home_switches[1].ok;
-                                            clicked => { root.home_toggle(root.home_switches[1].idx); }
+                                            label: s.name;
+                                            on: s.on;
+                                            ok: s.ok;
+                                            clicked => { root.home_toggle(s.idx); }
                                         }
                                     }
-                                    HorizontalLayout {
+                                    if root.home_switches_r.length > 0: VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        vertical-stretch: 1;
+                                        alignment: start;
                                         spacing: 8px;
-                                        HomeSwitchTile {
+                                        for s in root.home_switches_r: HomeSwitchTile {
                                             horizontal-stretch: 1;
-                                            label: root.home_switches[2].name;
-                                            on: root.home_switches[2].on;
-                                            ok: root.home_switches[2].ok;
-                                            clicked => { root.home_toggle(root.home_switches[2].idx); }
-                                        }
-                                        HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: root.home_switches[3].name;
-                                            on: root.home_switches[3].on;
-                                            ok: root.home_switches[3].ok;
-                                            clicked => { root.home_toggle(root.home_switches[3].idx); }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: root.home_switches[4].name;
-                                            on: root.home_switches[4].on;
-                                            ok: root.home_switches[4].ok;
-                                            clicked => { root.home_toggle(root.home_switches[4].idx); }
-                                        }
-                                        HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: root.home_switches[5].name;
-                                            on: root.home_switches[5].on;
-                                            ok: root.home_switches[5].ok;
-                                            clicked => { root.home_toggle(root.home_switches[5].idx); }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: root.home_switches[6].name;
-                                            on: root.home_switches[6].on;
-                                            ok: root.home_switches[6].ok;
-                                            clicked => { root.home_toggle(root.home_switches[6].idx); }
-                                        }
-                                        HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: root.home_switches[7].name;
-                                            on: root.home_switches[7].on;
-                                            ok: root.home_switches[7].ok;
-                                            clicked => { root.home_toggle(root.home_switches[7].idx); }
+                                            label: s.name;
+                                            on: s.on;
+                                            ok: s.ok;
+                                            clicked => { root.home_toggle(s.idx); }
                                         }
                                     }
                                 }

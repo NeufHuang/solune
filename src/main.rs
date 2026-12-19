@@ -550,21 +550,19 @@ fn load_set(path: &str) -> HashSet<String> {
     s
 }
 
-/// 首页 8 个可编排开关：按配置槽位映射 HA 实体状态；空槽或实体缺失显示为不可用占位。
+/// 首页可编排开关：按配置槽位映射 HA 实体状态；未设置（空槽）的直接不返回。
+/// 返回项的 idx 保留原槽位下标（0..8），供 toggle 回调按配置取实体。
 fn build_home_switches(
     states: &[serde_json::Value],
     ids: &[String],
 ) -> Vec<HomeSwitchRow> {
-    (0..8)
-        .map(|i| {
-            let eid = ids.get(i).map(|s| s.trim()).unwrap_or("");
+    ids.iter()
+        .enumerate()
+        .take(8)
+        .filter_map(|(i, raw)| {
+            let eid = raw.trim();
             if eid.is_empty() {
-                return HomeSwitchRow {
-                    idx: i as i32,
-                    name: "未设置".into(),
-                    on: false,
-                    ok: false,
-                };
+                return None;
             }
             match states
                 .iter()
@@ -577,22 +575,36 @@ fn build_home_switches(
                         .as_str()
                         .unwrap_or(eid)
                         .to_string();
-                    HomeSwitchRow {
+                    Some(HomeSwitchRow {
                         idx: i as i32,
                         name: name.into(),
                         on: ok && st == "on",
                         ok,
-                    }
+                    })
                 }
-                None => HomeSwitchRow {
+                None => Some(HomeSwitchRow {
                     idx: i as i32,
                     name: eid.into(),
                     on: false,
                     ok: false,
-                },
+                }),
             }
         })
         .collect()
+}
+
+/// 把已有开关按行优先拆成左右两列（0,2,4,6 / 1,3,5,7），首页只用有配置的槽位。
+fn split_home_columns(rows: Vec<HomeSwitchRow>) -> (Vec<HomeSwitchRow>, Vec<HomeSwitchRow>) {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for (pos, row) in rows.into_iter().enumerate() {
+        if pos % 2 == 0 {
+            left.push(row);
+        } else {
+            right.push(row);
+        }
+    }
+    (left, right)
 }
 
 fn build_devs(
@@ -1460,10 +1472,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let cfg_arc: Arc<Mutex<SoluneCfg>> = Arc::new(Mutex::new(load_cfg(&config_file())));
     let initial_cfg = cfg_arc.lock().unwrap().clone();
     apply_cfg(&ui, &initial_cfg);
-    ui.set_home_switches(ModelRc::new(VecModel::from(build_home_switches(
-        &[],
-        &initial_cfg.home_switches,
-    ))));
+    {
+        let (left, right) =
+            split_home_columns(build_home_switches(&[], &initial_cfg.home_switches));
+        ui.set_home_switches(ModelRc::new(VecModel::from(left)));
+        ui.set_home_switches_r(ModelRc::new(VecModel::from(right)));
+    }
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
     ));
@@ -1657,6 +1671,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if home_changed {
                         last_home_sig = Some(home_sig);
                     }
+                    let (home_left, home_right) = split_home_columns(home_rows);
 
                     // 告警
                     let mut alarms: Vec<String> = Vec::new();
@@ -1739,7 +1754,8 @@ fn main() -> Result<(), slint::PlatformError> {
                                 ui.set_dev_page_height(dev_page_h);
                             }
                             if home_changed {
-                                ui.set_home_switches(ModelRc::new(VecModel::from(home_rows)));
+                                ui.set_home_switches(ModelRc::new(VecModel::from(home_left)));
+                                ui.set_home_switches_r(ModelRc::new(VecModel::from(home_right)));
                             }
                             ui.set_alarm_on(alarm_on);
                             ui.set_alarm_text(alarm_text.as_str().into());
@@ -2528,19 +2544,29 @@ mod tests {
             "light.desk".to_string(),
         ];
         let rows = build_home_switches(&states, &ids);
-        assert_eq!(rows.len(), 8);
+        // 未设置的空槽位不生成卡片，idx 保留原槽位下标
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].idx, 0);
         assert_eq!(rows[0].name.as_str(), "台灯");
         assert!(rows[0].on && rows[0].ok);
-        assert_eq!(rows[1].name.as_str(), "未设置");
-        assert!(!rows[1].ok);
-        assert_eq!(rows[2].name.as_str(), "风扇");
-        assert!(!rows[2].ok && !rows[2].on);
-        assert_eq!(rows[3].name.as_str(), "switch.missing");
-        assert!(!rows[3].ok);
-        assert_eq!(rows[4].name.as_str(), "书桌灯");
-        assert!(rows[4].ok && !rows[4].on);
-        assert_eq!(rows[7].name.as_str(), "未设置");
-        assert_eq!(rows[7].idx, 7);
+        assert_eq!(rows[1].idx, 2);
+        assert_eq!(rows[1].name.as_str(), "风扇");
+        assert!(!rows[1].ok && !rows[1].on);
+        assert_eq!(rows[2].idx, 3);
+        assert_eq!(rows[2].name.as_str(), "switch.missing");
+        assert!(!rows[2].ok);
+        assert_eq!(rows[3].idx, 4);
+        assert_eq!(rows[3].name.as_str(), "书桌灯");
+        assert!(rows[3].ok && !rows[3].on);
+        assert!(build_home_switches(&states, &["".to_string(), " ".to_string()]).is_empty());
+
+        let (left, right) = split_home_columns(rows);
+        assert_eq!(left.len(), 2);
+        assert_eq!(right.len(), 2);
+        assert_eq!(left[0].idx, 0);
+        assert_eq!(left[1].idx, 3);
+        assert_eq!(right[0].idx, 2);
+        assert_eq!(right[1].idx, 4);
     }
 
 }
