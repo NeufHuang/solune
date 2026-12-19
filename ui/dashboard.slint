@@ -57,6 +57,285 @@ component MetricBar inherits VerticalLayout {
     }
 }
 
+// 汽车仪表风格圆形仪表：270° 弧线 + 外发光 + 中央数值
+component GaugeDial inherits Rectangle {
+    in property <float> pct: 0.0;
+    in property <string> value_txt: "--";
+    in property <color> accent: #6dd6ff;
+    in property <bool> hot: false;
+    in property <bool> online: true;
+    in property <bool> compact: false;
+
+    property <float> v: clamp(root.pct / 100.0, 0.0, 1.0);
+    property <angle> a_start: 135deg;
+    property <angle> a_full: 405deg;
+    property <angle> a_end: 135deg + 270deg * root.v;
+    property <float> cx: 50;
+    property <float> cy: 50;
+    property <float> rr: 35;
+    property <length> sw: root.compact ? 9px : 7px;
+    property <length> glow_sw: root.compact ? 22px : 17px;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: !root.online ? #263247 : #ffffff22;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        MoveTo { x: root.cx + root.rr * Math.cos(root.a_start); y: root.cy + root.rr * Math.sin(root.a_start); }
+        ArcTo {
+            x: root.cx + root.rr * Math.cos(root.a_full);
+            y: root.cy + root.rr * Math.sin(root.a_full);
+            radius-x: root.rr;
+            radius-y: root.rr;
+            large-arc: true;
+            sweep: true;
+            x-rotation: 0;
+        }
+    }
+    if root.online && root.v > 0.004: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        opacity: 0.20;
+        stroke: root.hot ? #ff7b85 : root.accent;
+        stroke-width: root.glow_sw;
+        stroke-line-cap: round;
+        MoveTo { x: root.cx + root.rr * Math.cos(root.a_start); y: root.cy + root.rr * Math.sin(root.a_start); }
+        ArcTo {
+            x: root.cx + root.rr * Math.cos(root.a_end);
+            y: root.cy + root.rr * Math.sin(root.a_end);
+            radius-x: root.rr;
+            radius-y: root.rr;
+            large-arc: root.v > 0.666;
+            sweep: true;
+            x-rotation: 0;
+        }
+    }
+    if root.online && root.v > 0.004: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.hot ? #ff7b85 : root.accent;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        MoveTo { x: root.cx + root.rr * Math.cos(root.a_start); y: root.cy + root.rr * Math.sin(root.a_start); }
+        ArcTo {
+            x: root.cx + root.rr * Math.cos(root.a_end);
+            y: root.cy + root.rr * Math.sin(root.a_end);
+            radius-x: root.rr;
+            radius-y: root.rr;
+            large-arc: root.v > 0.666;
+            sweep: true;
+            x-rotation: 0;
+        }
+    }
+    Text {
+        x: 0;
+        y: root.height * 0.33;
+        width: 100%;
+        height: root.height * 0.34;
+        text: root.online ? root.value_txt : "--";
+        font-size: root.compact ? 14px : 20px;
+        font-weight: 700;
+        color: !root.online ? #6f7c95 : (root.hot ? #ffb3b9 : #f2f7ff);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component GaugeBlock inherits Rectangle {
+    in property <string> label;
+    in property <float> pct: 0.0;
+    in property <string> value_txt: "--";
+    in property <color> accent: #6dd6ff;
+    in property <bool> hot: false;
+    in property <bool> online: true;
+    in property <bool> compact: false;
+
+    height: root.compact ? 82px : 126px;
+    border-radius: 14px;
+    background: #ffffff08;
+    border-width: 1px;
+    border-color: #ffffff12;
+    clip: true;
+
+    VerticalLayout {
+        alignment: center;
+        padding-top: root.compact ? 3px : 5px;
+        padding-bottom: root.compact ? 3px : 5px;
+        spacing: root.compact ? 1px : 3px;
+        HorizontalLayout {
+            alignment: center;
+            GaugeDial {
+                width: root.compact ? 56px : 84px;
+                height: root.compact ? 56px : 84px;
+                pct: root.pct;
+                value_txt: root.value_txt;
+                accent: root.accent;
+                hot: root.hot;
+                online: root.online;
+                compact: root.compact;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: root.compact ? 11px : 13px;
+            color: #8fa4c4;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component HostGaugeCard inherits Rectangle {
+    in property <string> host_name;
+    in property <string> host_detail;
+    in property <string> host_status;
+    in property <bool> host_online;
+    in property <bool> host_stale;
+    in property <float> cpu_pct;
+    in property <float> mem_pct;
+    in property <float> disk_pct;
+    in property <string> cpu_txt;
+    in property <string> mem_txt;
+    in property <string> disk_txt;
+    in property <bool> cpu_hot;
+    in property <bool> mem_hot;
+    in property <bool> disk_hot;
+    in property <string> net_txt;
+    in property <string> gpu_txt;
+    in property <string> temp_txt;
+    in property <bool> temp_hot;
+    in property <bool> compact: false;
+
+    height: root.compact ? 146px : 216px;
+    border-radius: 18px;
+    background: root.host_online ? #ffffff0b : (root.host_stale ? #ffffff09 : #ffffff06);
+    border-width: 1px;
+    border-color: root.host_online ? #ffffff16 : #ffffff0e;
+    clip: true;
+
+    VerticalLayout {
+        padding: root.compact ? 10px : 14px;
+        spacing: root.compact ? 4px : 8px;
+
+        HorizontalLayout {
+            height: root.compact ? 22px : 26px;
+            spacing: root.compact ? 6px : 9px;
+            Text {
+                text: "●";
+                font-size: root.compact ? 10px : 12px;
+                color: root.host_online ? #5ee6b1 : (root.host_stale ? #ffc66d : #6d7890);
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.host_name;
+                font-size: root.compact ? 14px : 20px;
+                font-weight: 700;
+                color: root.host_online ? #edf3fd : (root.host_stale ? #aab7cd : #7c89a1);
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !root.compact: Text {
+                text: root.host_detail;
+                font-size: 12px;
+                color: #8292ac;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                width: root.compact ? 46px : 56px;
+                height: root.compact ? 20px : 26px;
+                border-radius: root.compact ? 10px : 13px;
+                background: root.host_online ? #5ee6b11a : (root.host_stale ? #ffc66d1a : #ffffff0a);
+                Text {
+                    text: root.host_status;
+                    font-size: root.compact ? 10px : 12px;
+                    color: root.host_online ? #72e3b6 : (root.host_stale ? #ffc66d : #7c89a1);
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: root.compact ? 6px : 12px;
+            GaugeBlock {
+                horizontal-stretch: 1;
+                label: "CPU";
+                pct: root.cpu_pct;
+                value_txt: root.cpu_txt;
+                accent: #6dd6ff;
+                hot: root.cpu_hot;
+                online: root.host_online;
+                compact: root.compact;
+            }
+            GaugeBlock {
+                horizontal-stretch: 1;
+                label: "内存";
+                pct: root.mem_pct;
+                value_txt: root.mem_txt;
+                accent: #5ee6b1;
+                hot: root.mem_hot;
+                online: root.host_online;
+                compact: root.compact;
+            }
+            GaugeBlock {
+                horizontal-stretch: 1;
+                label: "磁盘";
+                pct: root.disk_pct;
+                value_txt: root.disk_txt;
+                accent: #ffc66d;
+                hot: root.disk_hot;
+                online: root.host_online;
+                compact: root.compact;
+            }
+        }
+
+        if root.compact: Text {
+            height: 14px;
+            text: (root.net_txt == "" ? "" : "网速 " + root.net_txt + "   ") + (root.temp_txt == "" ? "" : "温度 " + root.temp_txt);
+            font-size: 11px;
+            color: #8a9ab5;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if !root.compact: HorizontalLayout {
+            height: 20px;
+            spacing: 12px;
+            Text {
+                text: root.net_txt == "" ? "" : "网速 " + root.net_txt;
+                font-size: 13px;
+                color: #7bdcff;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.gpu_txt;
+                font-size: 13px;
+                color: #b8a7ff;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.temp_txt == "" ? "" : "温度 " + root.temp_txt;
+                font-size: 13px;
+                color: root.temp_hot ? #ff7b85 : #94a5c1;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 component SoftButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary: false;
@@ -1865,80 +2144,30 @@ export component Dashboard inherits Window {
                             alignment: start;
                             Rectangle {
                                 width: 100%;
-                                height: root.res_rows * 148px + (root.res_rows > 1 ? (root.res_rows - 1) * 12px : 0px);
-                                for r[idx] in root.resources: Panel {
+                                height: root.res_rows * 216px + (root.res_rows > 1 ? (root.res_rows - 1) * 12px : 0px);
+                                for r[idx] in root.resources: HostGaugeCard {
                                     x: (idx - Math.floor(idx / root.res_cols) * root.res_cols) * ((parent.width - 12px * (root.res_cols - 1)) / root.res_cols + 12px);
-                                    y: Math.floor(idx / root.res_cols) * 160px;
+                                    y: Math.floor(idx / root.res_cols) * 228px;
                                     width: (parent.width - 12px * (root.res_cols - 1)) / root.res_cols;
-                                    height: (r.online || r.stale) ? 148px : 92px;
-                                    fill: r.online ? #ffffff0b : (r.stale ? #ffffff09 : #ffffff06);
-                                    VerticalLayout {
-                                        padding: 15px;
-                                        spacing: 9px;
-
-                                        HorizontalLayout {
-                                            spacing: 9px;
-                                            Text {
-                                                text: "●";
-                                                font-size: 11px;
-                                                color: r.online ? #5ee6b1 : (r.stale ? #ffc66d : #6d7890);
-                                                vertical-alignment: center;
-                                            }
-                                            Text {
-                                                text: r.name;
-                                                font-size: 21px;
-                                                font-weight: 700;
-                                                color: r.online ? #edf3fd : (r.stale ? #aab7cd : #7c89a1);
-                                                horizontal-stretch: 1;
-                                                horizontal-alignment: left;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                            Text {
-                                                text: r.detail;
-                                                font-size: 13px;
-                                                color: #8292ac;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                            Rectangle {
-                                                width: 56px;
-                                                height: 26px;
-                                                border-radius: 13px;
-                                                background: r.online ? #5ee6b11a : (r.stale ? #ffc66d1a : #ffffff0a);
-                                                Text {
-                                                    text: r.status_t;
-                                                    font-size: 12px;
-                                                    color: r.online ? #72e3b6 : (r.stale ? #ffc66d : #7c89a1);
-                                                    width: 100%;
-                                                    height: 100%;
-                                                    horizontal-alignment: center;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-                                        }
-
-                                        if r.online || r.stale: HorizontalLayout {
-                                            spacing: 18px;
-                                            MetricBar { label: "CPU"; value: r.cpu_t; pct: r.cpu; online: r.online; hot: r.cpu_hot; accent: #6dd6ff; }
-                                            MetricBar { label: "内存"; value: r.mem_t; pct: r.mem; online: r.online; hot: r.mem_hot; accent: #5ee6b1; }
-                                            MetricBar { label: "磁盘"; value: r.disk_t; pct: r.disk; online: r.online; hot: r.disk_hot; accent: #ffc66d; }
-                                        }
-
-                                        if r.online || r.stale: HorizontalLayout {
-                                            spacing: 12px;
-                                            Text { text: r.net_t == "" ? "" : "网速 " + r.net_t; font-size: 14px; color: #7bdcff; vertical-alignment: center; overflow: elide; }
-                                            Text { text: r.gpu_t; font-size: 14px; color: #b8a7ff; vertical-alignment: center; overflow: elide; }
-                                            Text {
-                                                text: r.temp_t == "" ? "" : "温度 " + r.temp_t;
-                                                font-size: 14px;
-                                                color: r.temp_hot ? #ff7b85 : #94a5c1;
-                                                horizontal-stretch: 1;
-                                                vertical-alignment: center;
-                                                overflow: elide;
-                                            }
-                                        }
-                                    }
+                                    host_name: r.name;
+                                    host_detail: r.detail;
+                                    host_status: r.status_t;
+                                    host_online: r.online;
+                                    host_stale: r.stale;
+                                    cpu_pct: r.cpu;
+                                    mem_pct: r.mem;
+                                    disk_pct: r.disk;
+                                    cpu_txt: r.cpu_t;
+                                    mem_txt: r.mem_t;
+                                    disk_txt: r.disk_t;
+                                    cpu_hot: r.cpu_hot;
+                                    mem_hot: r.mem_hot;
+                                    disk_hot: r.disk_hot;
+                                    net_txt: r.net_t;
+                                    gpu_txt: r.gpu_t;
+                                    temp_txt: r.temp_t;
+                                    temp_hot: r.temp_hot;
+                                    compact: false;
                                 }
                             }
                         }
