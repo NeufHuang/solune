@@ -82,3 +82,7 @@ systemctl restart solune-kiosk
 - 设备/摄像头/媒体/日历等页面内容，取决于 HA 中已接入的实体；实体出现即自动显示。
 - 房间分组走 HA `/api/template` 的 `area_name()`（需 HA 2024+），不支持时全部归入「其他」。
 - fnOS 应用工程与打包流程在 `fnpack/` 目录维护。
+
+## 许可证
+
+[MIT](LICENSE)
