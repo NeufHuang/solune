@@ -188,7 +188,7 @@ def brightness_sensor_loop():
     while True:
         time.sleep(2.0)
         try:
-            if not read_cfg().get("auto_brightness"):
+            if not core.read_cfg().get("auto_brightness"):
                 ema = None
                 last_written = -1
                 continue
