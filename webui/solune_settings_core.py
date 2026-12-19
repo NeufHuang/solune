@@ -521,9 +521,11 @@ class SettingsHandler(BaseHTTPRequestHandler):
         if p.endswith("/api/config"):
             if not self._loopback():
                 self._json(403, {"ok": False, "error": "local only"}); return
-            self._json(200, {"ok": True, "config": read_cfg(),
-                             "favorites": read_list(FAV_FILE),
-                             "hidden": read_list(HID_FILE)}); return
+            body = {"ok": True, "config": read_cfg(),
+                    "favorites": read_list(FAV_FILE),
+                    "hidden": read_list(HID_FILE)}
+            body.update(self.config_extra())
+            self._json(200, body); return
         if p.endswith("/api/entities"):
             if not self._loopback():
                 self._json(403, {"ok": False, "error": "local only"}); return
@@ -547,6 +549,10 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "hosts": hs}); return
         # 其余路径走 mirror_html 回调
         self.mirror_html()
+
+    def config_extra(self):
+        """GET /api/config 的宿主附加字段（如实体屏背光）；无屏平台默认无"""
+        return {}
 
     def on_config_saved(self, old_cfg, new_cfg):
         """保存后钩子：有本地显示效果的平台覆盖（fnOS 应用旋转/背光）；无屏平台保持 no-op"""

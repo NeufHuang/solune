@@ -371,6 +371,10 @@ class Handler(core.SettingsHandler):
         except Exception:
             pass
 
+    def config_extra(self):
+        """GET /api/config 的平台附加字段：实体屏当前背光百分比"""
+        return {"display": {"brightness": backlight_pct()}}
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path.endswith("/input"):
