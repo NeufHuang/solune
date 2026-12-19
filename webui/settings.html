@@ -98,6 +98,7 @@ input[type=range]{flex:1}
 <div id="row">
 <nav id="rail">
   <button class="tab active" data-t="pages" title="页面编排"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg></span><span class="txt">页面编排</span></button>
+  <button class="tab" data-t="home" title="首页开关"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="5" width="13" height="6" rx="3"/><circle cx="10.5" cy="8" r="2"/></svg></span><span class="txt">首页开关</span></button>
   <button class="tab" data-t="screen" title="屏幕"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="8" rx="1.5"/><path d="M5 13.5h6M8 10.5v3"/></svg></span><span class="txt">屏幕</span></button>
   <button class="tab" data-t="hosts" title="资源主机"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg></span><span class="txt">资源主机</span></button>
   <button class="tab" data-t="devices" title="设备名单"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3h8M5.5 8h8M5.5 13h8M2.5 3h.01M2.5 8h.01M2.5 13h.01"/></svg></span><span class="txt">设备名单</span></button>
@@ -132,6 +133,13 @@ input[type=range]{flex:1}
       <option value="15">15 秒</option><option value="30">30 秒</option>
      </select>
     </label>
+   </div>
+  </section>
+
+  <section id="t-home" class="tabpane" hidden>
+   <div class="pane"><h3>首页快捷开关（8 个）</h3>
+    <div class="sub">选择显示在首页「设备控制」区的设备，支持开关 / 灯 / 风扇 / 加湿器；留空则不显示。保存后 1–4 秒生效。</div>
+    <div id="homeSlots"></div>
    </div>
   </section>
 
@@ -216,6 +224,7 @@ input[type=range]{flex:1}
   var searchKeyword = '';
   var entState = {};    // eid -> {show,fav}（含磁盘初始值，保证未交互实体不丢）
   var diskFav = [], diskHid = [];
+  var homeSwitchVals = [];   // 首页 8 个开关槽位：entity_id 或空字符串
 
   function apiGET(p){ return fetch(ROOT+p).then(function(r){return r.json();}); }
   function apiPOST(p, body){ return fetch(ROOT+p, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(function(r){return r.json();}); }
@@ -297,6 +306,38 @@ input[type=range]{flex:1}
     document.getElementById('fallback').style.display = '';
     document.getElementById('fav_text').value = (favs||[]).join('\n');
     document.getElementById('hid_text').value = (hids||[]).join('\n');
+    renderHomeSwitches();
+  }
+  var HOME_DOMAINS = ['switch','input_boolean','light','fan','humidifier'];
+  function renderHomeSwitches(){
+    var box = document.getElementById('homeSlots'); if(!box) return;
+    box.innerHTML = '';
+    for(var i = 0; i < 8; i++){
+      var row = document.createElement('label'); row.className = 'row';
+      var lab = document.createElement('span'); lab.textContent = '开关 ' + (i + 1);
+      lab.style.width = '4.2em'; lab.style.flex = '0 0 auto';
+      var sel = document.createElement('select'); sel.style.flex = '1'; sel.style.minWidth = '0';
+      var cur = homeSwitchVals[i] || '';
+      var opt0 = document.createElement('option'); opt0.value = ''; opt0.textContent = '未设置';
+      sel.appendChild(opt0);
+      var seen = {};
+      (ents || []).forEach(function(e){
+        if(HOME_DOMAINS.indexOf(e.domain) < 0 || seen[e.entity_id]) return;
+        seen[e.entity_id] = true;
+        var op = document.createElement('option'); op.value = e.entity_id;
+        op.textContent = e.name + '（' + e.entity_id + '）';
+        sel.appendChild(op);
+      });
+      if(cur && !seen[cur]){
+        var op2 = document.createElement('option'); op2.value = cur;
+        op2.textContent = cur + '（不可用）';
+        sel.appendChild(op2);
+      }
+      sel.value = cur;
+      (function(idx, el){ el.onchange = function(){ homeSwitchVals[idx] = el.value; }; })(i, sel);
+      row.appendChild(lab); row.appendChild(sel);
+      box.appendChild(row);
+    }
   }
   function loadCfg(){
     return apiGET('api/config').then(function(d){
@@ -336,6 +377,9 @@ input[type=range]{flex:1}
         var nowEl = document.getElementById('resolutionNow');
         if (nowEl) nowEl.textContent = curRes ? ('当前 ' + curRes) : '';
       }
+      homeSwitchVals = [];
+      var hs = c.home_switches || [];
+      for (var hi = 0; hi < 8; hi++) homeSwitchVals[hi] = hs[hi] || '';
       var bri = (typeof c.brightness === 'number' && c.brightness > 0)
         ? c.brightness : ((d.display && d.display.brightness) || 50);
       bri = Math.max(1, Math.min(100, bri));
@@ -356,6 +400,7 @@ input[type=range]{flex:1}
         // 用磁盘名单初始化勾选状态（隐藏实体显示为未勾选）
         entState = S.initEntState(ents, diskFav, diskHid);
         renderEnts();
+        renderHomeSwitches();
       } else { enterFallback(diskFav, diskHid); }
     }).catch(function(){ enterFallback(diskFav, diskHid); });
   }
@@ -446,7 +491,12 @@ input[type=range]{flex:1}
                            rotation: rot, brightness: bri,
                            auto_brightness: !!document.getElementById('auto_brightness').checked,
                            screen_timeout: parseInt(document.getElementById('screen_timeout').value, 10) || 0,
-                           resolution: document.getElementById('resolution').value || '' },
+                           resolution: document.getElementById('resolution').value || '',
+                           home_switches: (function(){
+                             var out = [];
+                             for (var i = 0; i < 8; i++) out.push(String(homeSwitchVals[i] || '').trim());
+                             return out;
+                           })() },
                  favorites: [], hidden: [] };
     if (document.getElementById('fallback').style.display !== 'none'){
       body.favorites = document.getElementById('fav_text').value.split('\n').map(function(s){return s.trim();}).filter(Boolean);

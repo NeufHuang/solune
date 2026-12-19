@@ -22,7 +22,7 @@ ROTATIONS = (0, 90, 180, 270)
 def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
             "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
-            "resolution": ""}
+            "resolution": "", "home_switches": []}
 
 def valid_resolution(s):
     """分辨率字符串必须为空（自动）或 WxH 形式，且尺寸在 xrandr 合理范围内。"""
@@ -70,6 +70,9 @@ def sanitize_cfg(c):
         r = c.get("resolution", "")
         if isinstance(r, str) and valid_resolution(r):
             cfg["resolution"] = r.strip().lower()
+        hs = c.get("home_switches")
+        if isinstance(hs, list):
+            cfg["home_switches"] = [str(x).strip() for x in hs[:8]]
         cfg["auto_brightness"] = bool(c.get("auto_brightness", False))
     if not any(cfg["pages"].values()):
         cfg["pages"]["info"] = True  # 全关兜底，避免黑屏

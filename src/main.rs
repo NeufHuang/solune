@@ -82,10 +82,16 @@ struct SoluneCfg {
     pages: PagesCfg,
     rotate_seconds: i64,
     refresh_seconds: u64,
+    home_switches: Vec<String>,
 }
 impl Default for SoluneCfg {
     fn default() -> Self {
-        Self { pages: PagesCfg::default(), rotate_seconds: 0, refresh_seconds: 4 }
+        Self {
+            pages: PagesCfg::default(),
+            rotate_seconds: 0,
+            refresh_seconds: 4,
+            home_switches: Vec::new(),
+        }
     }
 }
 impl SoluneCfg {
@@ -98,6 +104,11 @@ impl SoluneCfg {
         }
         self.rotate_seconds = self.rotate_seconds.clamp(0, 3600);
         self.refresh_seconds = self.refresh_seconds.clamp(2, 30);
+        self.home_switches = std::mem::take(&mut self.home_switches)
+            .into_iter()
+            .take(8)
+            .map(|s| s.trim().to_string())
+            .collect();
         self
     }
     fn enabled_pages(&self) -> Vec<i32> {
@@ -537,6 +548,51 @@ fn load_set(path: &str) -> HashSet<String> {
         }
     }
     s
+}
+
+/// 首页 8 个可编排开关：按配置槽位映射 HA 实体状态；空槽或实体缺失显示为不可用占位。
+fn build_home_switches(
+    states: &[serde_json::Value],
+    ids: &[String],
+) -> Vec<HomeSwitchRow> {
+    (0..8)
+        .map(|i| {
+            let eid = ids.get(i).map(|s| s.trim()).unwrap_or("");
+            if eid.is_empty() {
+                return HomeSwitchRow {
+                    idx: i as i32,
+                    name: "未设置".into(),
+                    on: false,
+                    ok: false,
+                };
+            }
+            match states
+                .iter()
+                .find(|e| e["entity_id"].as_str() == Some(eid))
+            {
+                Some(e) => {
+                    let st = e["state"].as_str().unwrap_or("");
+                    let ok = !matches!(st, "unavailable" | "unknown");
+                    let name = e["attributes"]["friendly_name"]
+                        .as_str()
+                        .unwrap_or(eid)
+                        .to_string();
+                    HomeSwitchRow {
+                        idx: i as i32,
+                        name: name.into(),
+                        on: ok && st == "on",
+                        ok,
+                    }
+                }
+                None => HomeSwitchRow {
+                    idx: i as i32,
+                    name: eid.into(),
+                    on: false,
+                    ok: false,
+                },
+            }
+        })
+        .collect()
 }
 
 fn build_devs(
@@ -1404,6 +1460,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let cfg_arc: Arc<Mutex<SoluneCfg>> = Arc::new(Mutex::new(load_cfg(&config_file())));
     let initial_cfg = cfg_arc.lock().unwrap().clone();
     apply_cfg(&ui, &initial_cfg);
+    ui.set_home_switches(ModelRc::new(VecModel::from(build_home_switches(
+        &[],
+        &initial_cfg.home_switches,
+    ))));
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
     ));
@@ -1552,6 +1612,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let mut areas: HashMap<String, EntityMeta> = HashMap::new();
         let mut last_events: HashMap<String, String> = HashMap::new();
         let mut last_dev_sig: Option<String> = None;
+        let mut last_home_sig: Option<String> = None;
         loop {
             // token 热加载
             let now_m = mtime(&token_file());
@@ -1584,6 +1645,17 @@ fn main() -> Result<(), slint::PlatformError> {
                     let devs_changed = last_dev_sig.as_deref() != Some(sig.as_str());
                     if devs_changed {
                         last_dev_sig = Some(sig);
+                    }
+                    // 首页 8 个快捷开关：按配置槽位取实体状态，内容变化才重建模型
+                    let home_ids = cfg_dev.lock().unwrap().home_switches.clone();
+                    let home_rows = build_home_switches(&states, &home_ids);
+                    let home_sig: String = home_rows
+                        .iter()
+                        .map(|s| format!("{}|{}|{}|{}\n", s.idx, s.name, s.on, s.ok))
+                        .collect();
+                    let home_changed = last_home_sig.as_deref() != Some(home_sig.as_str());
+                    if home_changed {
+                        last_home_sig = Some(home_sig);
                     }
 
                     // 告警
@@ -1665,6 +1737,9 @@ fn main() -> Result<(), slint::PlatformError> {
                                 ui.set_devs(ModelRc::new(VecModel::from(rows)));
                                 ui.set_dev_count_text(cnt.as_str().into());
                                 ui.set_dev_page_height(dev_page_h);
+                            }
+                            if home_changed {
+                                ui.set_home_switches(ModelRc::new(VecModel::from(home_rows)));
                             }
                             ui.set_alarm_on(alarm_on);
                             ui.set_alarm_text(alarm_text.as_str().into());
@@ -2089,6 +2164,29 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
+    // 首页 8 个快捷开关：按槽位取配置实体并 toggle
+    let client_h = client.clone();
+    let cfg_h = cfg_arc.clone();
+    let lt = last_touch.clone();
+    ui.on_home_toggle(move |idx: i32| {
+        touch_now(&lt);
+        let eid = {
+            let c = cfg_h.lock().unwrap();
+            c.home_switches.get(idx as usize).cloned().unwrap_or_default()
+        };
+        let eid = eid.trim().to_string();
+        let Some(dom) = eid.split('.').next() else { return };
+        if !matches!(dom, "switch" | "input_boolean" | "light" | "fan" | "humidifier") {
+            return;
+        }
+        let dom = dom.to_string();
+        let c = client_h.clone();
+        std::thread::spawn(move || {
+            let mut cl = c.lock().unwrap();
+            let _ = cl.call(&dom, "toggle", &eid);
+        });
+    });
+
     ui.run()
 }
 
@@ -2413,6 +2511,36 @@ mod tests {
         assert_eq!(tiles.len(), 1);
         assert_eq!(tiles[0].kind.as_str(), "mp");
         assert_eq!(tiles[0].name.as_str(), "Mi AI Speaker Pro");
+    }
+
+    #[test]
+    fn home_switches_map_slots_and_states() {
+        let states = vec![
+            json!({"entity_id":"switch.lamp","state":"on","attributes":{"friendly_name":"台灯"}}),
+            json!({"entity_id":"light.desk","state":"off","attributes":{"friendly_name":"书桌灯"}}),
+            json!({"entity_id":"fan.bedroom","state":"unavailable","attributes":{"friendly_name":"风扇"}}),
+        ];
+        let ids = vec![
+            "switch.lamp".to_string(),
+            "".to_string(),
+            "fan.bedroom".to_string(),
+            "switch.missing".to_string(),
+            "light.desk".to_string(),
+        ];
+        let rows = build_home_switches(&states, &ids);
+        assert_eq!(rows.len(), 8);
+        assert_eq!(rows[0].name.as_str(), "台灯");
+        assert!(rows[0].on && rows[0].ok);
+        assert_eq!(rows[1].name.as_str(), "未设置");
+        assert!(!rows[1].ok);
+        assert_eq!(rows[2].name.as_str(), "风扇");
+        assert!(!rows[2].ok && !rows[2].on);
+        assert_eq!(rows[3].name.as_str(), "switch.missing");
+        assert!(!rows[3].ok);
+        assert_eq!(rows[4].name.as_str(), "书桌灯");
+        assert!(rows[4].ok && !rows[4].on);
+        assert_eq!(rows[7].name.as_str(), "未设置");
+        assert_eq!(rows[7].idx, 7);
     }
 
 }

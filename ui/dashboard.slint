@@ -6,6 +6,7 @@ export struct DevRow { idx: int, name: string, st: string, on: bool, kind: strin
 export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, online: bool, hot: bool, cpu_hot: bool, mem_hot: bool, disk_hot: bool, temp_hot: bool, stale: bool, status_t: string }
 export struct ActRow { idx: int, label: string, sub: string, act: bool, kind: string }
 export struct CamRow { idx: int, name: string, img: image }
+export struct HomeSwitchRow { idx: int, name: string, on: bool, ok: bool }
 
 // ---------- 基础视觉组件 ----------
 component Panel inherits Rectangle {
@@ -274,59 +275,44 @@ component PageHeader inherits Rectangle {
     }
 }
 
-component QuickTile inherits Rectangle {
+component HomeSwitchTile inherits Rectangle {
     in property <string> label;
-    in property <string> sub;
-    in property <string> glyph;
+    in property <bool> on: false;
+    in property <bool> ok: false;
     callback clicked();
 
-    height: 86px;
-    border-radius: 15px;
-    background: #ffffff09;
+    height: 62px;
+    border-radius: 13px;
+    background: root.ok && root.on ? #6dd6ff1c : #ffffff08;
     border-width: 1px;
-    border-color: #ffffff12;
+    border-color: root.ok && root.on ? #6dd6ff55 : #ffffff12;
 
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        spacing: 10px;
-        Rectangle {
-            width: 36px;
-            height: 36px;
-            border-radius: 18px;
-            background: #6dd6ff1c;
-            Text {
-                text: root.glyph;
-                font-size: 18px;
-                color: #8ee4ff;
-                width: 100%;
-                height: 100%;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
+        spacing: 8px;
         VerticalLayout {
-            horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
-            Text {
-                text: root.label;
-                font-size: 17px;
-                font-weight: 600;
-                color: #edf3fd;
-                overflow: elide;
-            }
-            Text {
-                text: root.sub;
-                font-size: 12px;
-                color: #8090aa;
-                overflow: elide;
+            Rectangle {
+                width: 9px;
+                height: 9px;
+                border-radius: 5px;
+                background: !root.ok ? #55627a : (root.on ? #6dd6ff : #72809b);
             }
         }
         Text {
-            text: "›";
-            font-size: 24px;
-            color: #60708d;
+            text: root.label;
+            font-size: 15px;
+            font-weight: root.on ? 600 : 400;
+            color: !root.ok ? #6f7c95 : (root.on ? #edf3fd : #c1cee2);
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: !root.ok ? "" : (root.on ? "开" : "关");
+            font-size: 13px;
+            color: root.on ? #8ee4ff : #7c8aa4;
             vertical-alignment: center;
         }
     }
@@ -738,6 +724,7 @@ export component Dashboard inherits Window {
     in property <[FcastRow]> fcast;
     in property <[DayRow]> week;
     in property <[DevRow]> devs;
+    in property <[HomeSwitchRow]> home_switches;
     in property <[ResRow]> resources;
     in property <string> resource_status_text: "";
     in property <bool> resource_status_bad: false;
@@ -770,6 +757,7 @@ export component Dashboard inherits Window {
     callback back_info();
     callback act(int);
     callback act2(int);
+    callback home_toggle(int);
     callback media_ctl(int, int);
     callback dev_media(int, int);
     callback todo_toggle(int);
@@ -1103,56 +1091,88 @@ export component Dashboard inherits Window {
                             }
                         }
 
-                        // 快捷入口
+                        // 设备控制（首页 8 个可编排开关）
                         Panel {
                             horizontal-stretch: 1;
                             fill: #ffffff0a;
                             VerticalLayout {
                                 padding: 16px;
-                                spacing: 10px;
+                                spacing: 8px;
                                 Text {
-                                    text: "快捷入口";
+                                    text: "设备控制";
                                     font-size: 17px;
                                     font-weight: 600;
                                     color: #dce6f6;
                                     vertical-stretch: 0;
                                 }
-                                VerticalLayout {
-                                    vertical-stretch: 1;
-                                    alignment: center;
-                                    spacing: 10px;
+                                if root.home_switches.length > 0: VerticalLayout {
+                                    spacing: 8px;
                                     HorizontalLayout {
-                                        spacing: 10px;
-                                        QuickTile {
+                                        spacing: 8px;
+                                        HomeSwitchTile {
                                             horizontal-stretch: 1;
-                                            label: "设备";
-                                            sub: "灯光 · 空调";
-                                            glyph: "⌂";
-                                            clicked => { root.open_devices(); }
+                                            label: root.home_switches[0].name;
+                                            on: root.home_switches[0].on;
+                                            ok: root.home_switches[0].ok;
+                                            clicked => { root.home_toggle(root.home_switches[0].idx); }
                                         }
-                                        QuickTile {
+                                        HomeSwitchTile {
                                             horizontal-stretch: 1;
-                                            label: "资源";
-                                            sub: "主机状态";
-                                            glyph: "▤";
-                                            clicked => { root.open_resources(); }
+                                            label: root.home_switches[1].name;
+                                            on: root.home_switches[1].on;
+                                            ok: root.home_switches[1].ok;
+                                            clicked => { root.home_toggle(root.home_switches[1].idx); }
                                         }
                                     }
                                     HorizontalLayout {
-                                        spacing: 10px;
-                                        QuickTile {
+                                        spacing: 8px;
+                                        HomeSwitchTile {
                                             horizontal-stretch: 1;
-                                            label: "生活";
-                                            sub: "场景 · 待办";
-                                            glyph: "☼";
-                                            clicked => { root.open_life(); }
+                                            label: root.home_switches[2].name;
+                                            on: root.home_switches[2].on;
+                                            ok: root.home_switches[2].ok;
+                                            clicked => { root.home_toggle(root.home_switches[2].idx); }
                                         }
-                                        QuickTile {
+                                        HomeSwitchTile {
                                             horizontal-stretch: 1;
-                                            label: "监控";
-                                            sub: "门前画面";
-                                            glyph: "◉";
-                                            clicked => { root.open_monitor(); }
+                                            label: root.home_switches[3].name;
+                                            on: root.home_switches[3].on;
+                                            ok: root.home_switches[3].ok;
+                                            clicked => { root.home_toggle(root.home_switches[3].idx); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        HomeSwitchTile {
+                                            horizontal-stretch: 1;
+                                            label: root.home_switches[4].name;
+                                            on: root.home_switches[4].on;
+                                            ok: root.home_switches[4].ok;
+                                            clicked => { root.home_toggle(root.home_switches[4].idx); }
+                                        }
+                                        HomeSwitchTile {
+                                            horizontal-stretch: 1;
+                                            label: root.home_switches[5].name;
+                                            on: root.home_switches[5].on;
+                                            ok: root.home_switches[5].ok;
+                                            clicked => { root.home_toggle(root.home_switches[5].idx); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        HomeSwitchTile {
+                                            horizontal-stretch: 1;
+                                            label: root.home_switches[6].name;
+                                            on: root.home_switches[6].on;
+                                            ok: root.home_switches[6].ok;
+                                            clicked => { root.home_toggle(root.home_switches[6].idx); }
+                                        }
+                                        HomeSwitchTile {
+                                            horizontal-stretch: 1;
+                                            label: root.home_switches[7].name;
+                                            on: root.home_switches[7].on;
+                                            ok: root.home_switches[7].ok;
+                                            clicked => { root.home_toggle(root.home_switches[7].idx); }
                                         }
                                     }
                                 }
