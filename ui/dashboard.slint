@@ -2,11 +2,12 @@ import { ScrollView, Slider } from "std-widgets.slint";
 
 export struct FcastRow { day: string, cond: string, range: string }
 export struct DayRow { label: string, num: string, today: bool }
-export struct DevRow { idx: int, name: string, st: string, on: bool, kind: string, min: float, max: float, val: float, x: float, y: float, icon: string, l1: string, l2: string, l3: string }
+export struct DevRow { idx: int, name: string, st: string, on: bool, kind: string, min: float, max: float, val: float, x: float, y: float, col: int, icon: string, l1: string, l2: string, l3: string }
 export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, online: bool, hot: bool, cpu_hot: bool, mem_hot: bool, disk_hot: bool, temp_hot: bool, stale: bool, status_t: string }
 export struct ActRow { idx: int, label: string, sub: string, act: bool, kind: string }
 export struct CamRow { idx: int, name: string, img: image }
 export struct HomeSwitchRow { idx: int, name: string, on: bool, ok: bool }
+export struct CountdownRow { name: string, date_text: string, remain_text: string, days: int }
 
 // ---------- 基础视觉组件 ----------
 component Panel inherits Rectangle {
@@ -281,7 +282,6 @@ component HomeSwitchTile inherits Rectangle {
     in property <bool> ok: false;
     callback clicked();
 
-    height: 62px;
     border-radius: 13px;
     background: root.ok && root.on ? #6dd6ff1c : #ffffff08;
     border-width: 1px;
@@ -323,7 +323,8 @@ component CamCard inherits Rectangle {
     in property <int> idx;
     in property <string> cam_name;
     in property <image> cam_img;
-    in property <length> img_height: 300px;
+    in property <length> max_img_height: 10000px;
+    in property <length> img_height: Math.min(root.max_img_height, Math.max(120px, (root.width - 20px) * 9 / 16));
     callback opened(int);
 
     height: root.img_height + 52px;
@@ -714,6 +715,7 @@ export component Dashboard inherits Window {
     in property <string> date_text: "";
     in property <string> temp: "--";
     in property <string> cond: "--";
+    in property <string> weather_place: "";
     in property <string> m1: "";
     in property <string> m2: "";
     in property <string> aqi: "";
@@ -725,7 +727,9 @@ export component Dashboard inherits Window {
     in property <[DayRow]> week;
     in property <[DevRow]> devs;
     in property <[HomeSwitchRow]> home_switches;
-    in property <[HomeSwitchRow]> home_switches_r;
+    in property <[CountdownRow]> countdowns;
+    in property <int> home_cols: 2;
+    in property <int> home_rows: 4;
     in property <[ResRow]> resources;
     in property <string> resource_status_text: "";
     in property <bool> resource_status_bad: false;
@@ -739,6 +743,13 @@ export component Dashboard inherits Window {
     in property <bool> page_monitor_enabled: true;
     in property <string> dev_count_text: "共 0 个";
     in property <float> dev_page_height: 0.0;
+    // 宽屏自适应：资源卡片与摄像头按列网格铺满内容区，避免固定宽度两侧大留白
+    in property <int> res_cols: root.resources.length <= 1 ? 1 : (root.width >= 1150px ? 2 : 1);
+    in property <int> res_rows: root.resources.length == 0 ? 0 : (root.resources.length + root.res_cols - 1) / root.res_cols;
+    in property <int> cam_cols: root.cams.length <= 1 ? 1 : (root.width >= 1150px ? 2 : 1);
+    in property <int> cam_rows: root.cams.length == 0 ? 1 : (root.cams.length + root.cam_cols - 1) / root.cam_cols;
+    in property <length> cam_card_w: (root.width - 136px - 14px * (root.cam_cols - 1)) / root.cam_cols;
+    in property <length> cam_max_img_h: Math.max(120px, (root.height - 114px - 14px * (root.cam_rows - 1)) / root.cam_rows - 52px);
     in property <bool> alarm_on: false;
     in property <string> alarm_text: "";
     in property <string> status_text: "";
@@ -750,6 +761,11 @@ export component Dashboard inherits Window {
     in property <string> notes_text: "";
     in property <string> countdown_text: "";
     in property <bool> timer_running: false;
+    // 时间块里的小爱音响迷你播放条：只在有播放/暂停状态时显示
+    in property <bool> np_show: false;
+    in property <string> np_title: "";
+    in property <string> np_sub: "";
+    in property <bool> np_playing: false;
 
     callback open_devices();
     callback open_resources();
@@ -767,6 +783,7 @@ export component Dashboard inherits Window {
     callback close_cam();
     callback timer_add(int);
     callback timer_toggle();
+    callback np_ctl(int);
 
     background: root.bg_color;
     title: "昼夕 Solune";
@@ -831,12 +848,12 @@ export component Dashboard inherits Window {
                     }
 
                     HorizontalLayout {
-                        height: 266px;
+                        height: 280px;
                         spacing: 16px;
 
                         // 时钟主卡
                         Rectangle {
-                            horizontal-stretch: 1.3;
+                            horizontal-stretch: 1;
                             border-radius: 20px;
                             clip: true;
                             background: @linear-gradient(130deg, #263b63 0%, #17243f 52%, #111a2e 100%);
@@ -863,12 +880,6 @@ export component Dashboard inherits Window {
                             VerticalLayout {
                                 padding: 20px;
                                 spacing: 2px;
-                                Text {
-                                    text: "现 在";
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    color: #9fb6d9;
-                                }
                                 HorizontalLayout {
                                     alignment: start;
                                     spacing: 8px;
@@ -903,6 +914,98 @@ export component Dashboard inherits Window {
                                     color: #91a2bf;
                                     overflow: elide;
                                 }
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                }
+                                if root.np_show: HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: "♪";
+                                        font-size: 16px;
+                                        color: #8ee4ff;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 0px;
+                                        Text {
+                                            text: root.np_title;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            color: #e8f2ff;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: root.np_sub;
+                                            font-size: 11px;
+                                            color: #8fa4c4;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 15px;
+                                        background: #ffffff14;
+                                        border-width: 1px;
+                                        border-color: #ffffff1a;
+                                        Text {
+                                            text: "‹";
+                                            font-size: 22px;
+                                            color: #e8effb;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.np_ctl(0); }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 48px;
+                                        height: 30px;
+                                        border-radius: 15px;
+                                        background: root.np_playing ? #6dd6ff : #ffffff14;
+                                        border-width: 1px;
+                                        border-color: root.np_playing ? #a8e9ff66 : #ffffff20;
+                                        Text {
+                                            text: root.np_playing ? "暂停" : "播放";
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: root.np_playing ? #061521 : #c8d4e8;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.np_ctl(1); }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 15px;
+                                        background: #ffffff14;
+                                        border-width: 1px;
+                                        border-color: #ffffff1a;
+                                        Text {
+                                            text: "›";
+                                            font-size: 22px;
+                                            color: #e8effb;
+                                            width: 100%;
+                                            height: 100%;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.np_ctl(2); }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -916,9 +1019,12 @@ export component Dashboard inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Text {
-                                        text: "天气";
-                                        font-size: 13px;
-                                        color: #97a8c4;
+                                        text: root.weather_place;
+                                        font-size: 16px;
+                                        font-weight: 600;
+                                        color: #7bdcff;
+                                        vertical-alignment: center;
+                                        overflow: elide;
                                     }
                                     Text {
                                         text: root.cond;
@@ -978,6 +1084,66 @@ export component Dashboard inherits Window {
                                 }
                             }
                         }
+
+                        // 倒数日（设置页可配多个）
+                        if root.countdowns.length > 0: Panel {
+                            preferred-width: 250px;
+                            max-width: 250px;
+                            fill: #ffffff0a;
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 8px;
+                                Text {
+                                    text: "倒数日";
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                    color: #dce6f6;
+                                    vertical-stretch: 0;
+                                }
+                                ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        width: 100%;
+                                        spacing: 6px;
+                                        for cd in root.countdowns: Rectangle {
+                                            height: 38px;
+                                            border-radius: 10px;
+                                            background: #ffffff07;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                spacing: 8px;
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    alignment: center;
+                                                    spacing: 1px;
+                                                    Text {
+                                                        text: cd.name;
+                                                        font-size: 15px;
+                                                        font-weight: 600;
+                                                        color: #e8effa;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: cd.date_text;
+                                                        font-size: 11px;
+                                                        color: #7e8ea8;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: cd.remain_text;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                    color: cd.days == 0 ? #ffc66d : (cd.days > 0 ? #7bdcff : #7b8aa3);
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     HorizontalLayout {
@@ -986,7 +1152,8 @@ export component Dashboard inherits Window {
 
                         // 未来几天的天气
                         Panel {
-                            horizontal-stretch: 1.18;
+                            preferred-width: 260px;
+                            max-width: 260px;
                             fill: #ffffff0a;
                             VerticalLayout {
                                 padding: 16px;
@@ -1003,7 +1170,9 @@ export component Dashboard inherits Window {
                                     alignment: center;
                                     spacing: 6px;
                                     for r in root.fcast: Rectangle {
-                                        height: 36px;
+                                        min-height: 36px;
+                                        max-height: 64px;
+                                        vertical-stretch: 1;
                                         border-radius: 11px;
                                         background: #ffffff07;
                                         HorizontalLayout {
@@ -1047,7 +1216,8 @@ export component Dashboard inherits Window {
 
                         // 本周
                         Panel {
-                            horizontal-stretch: 0.82;
+                            preferred-width: 260px;
+                            max-width: 260px;
                             fill: #ffffff0a;
                             VerticalLayout {
                                 padding: 16px;
@@ -1064,7 +1234,9 @@ export component Dashboard inherits Window {
                                     alignment: center;
                                     spacing: 3px;
                                     for d in root.week: Rectangle {
-                                        height: 27px;
+                                        min-height: 27px;
+                                        max-height: 46px;
+                                        vertical-stretch: 1;
                                         border-radius: 8px;
                                         background: d.today ? #6dd6ff1f : transparent;
                                         border-width: d.today ? 1px : 0px;
@@ -1093,7 +1265,7 @@ export component Dashboard inherits Window {
                         }
 
                         // 设备控制（首页可编排开关：未设置的槽位不显示）
-                        if root.home_switches.length > 0 || root.home_switches_r.length > 0: Panel {
+                        if root.home_switches.length > 0: Panel {
                             horizontal-stretch: 1;
                             fill: #ffffff0a;
                             VerticalLayout {
@@ -1106,38 +1278,29 @@ export component Dashboard inherits Window {
                                     color: #dce6f6;
                                     vertical-stretch: 0;
                                 }
-                                HorizontalLayout {
-                                    spacing: 8px;
+                                tilebox := Rectangle {
+                                    width: 100%;
                                     vertical-stretch: 1;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        vertical-stretch: 1;
-                                        alignment: start;
-                                        spacing: 8px;
-                                        for s in root.home_switches: HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: s.name;
-                                            on: s.on;
-                                            ok: s.ok;
-                                            clicked => { root.home_toggle(s.idx); }
-                                        }
-                                    }
-                                    if root.home_switches_r.length > 0: VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        vertical-stretch: 1;
-                                        alignment: start;
-                                        spacing: 8px;
-                                        for s in root.home_switches_r: HomeSwitchTile {
-                                            horizontal-stretch: 1;
-                                            label: s.name;
-                                            on: s.on;
-                                            ok: s.ok;
-                                            clicked => { root.home_toggle(s.idx); }
-                                        }
+                                    clip: true;
+                                    property <length> tw: Math.min(240px, (tilebox.width - (root.home_cols - 1) * 8px) / root.home_cols);
+                                    property <length> th: Math.min(96px, (tilebox.height - (root.home_rows - 1) * 8px) / root.home_rows);
+                                    property <length> gw: tilebox.tw * root.home_cols + (root.home_cols - 1) * 8px;
+                                    property <length> gh: tilebox.th * root.home_rows + (root.home_rows - 1) * 8px;
+                                    for s in root.home_switches: HomeSwitchTile {
+                                        visible: s.idx < root.home_cols * root.home_rows;
+                                        x: (tilebox.width - tilebox.gw) / 2 + (s.idx - Math.floor(s.idx / root.home_cols) * root.home_cols) * (tilebox.tw + 8px);
+                                        y: (tilebox.height - tilebox.gh) / 2 + Math.floor(s.idx / root.home_cols) * (tilebox.th + 8px);
+                                        width: tilebox.tw;
+                                        height: tilebox.th;
+                                        label: s.name;
+                                        on: s.on;
+                                        ok: s.ok;
+                                        clicked => { root.home_toggle(s.idx); }
                                     }
                                 }
                             }
                         }
+
                     }
                 }
             }
@@ -1214,9 +1377,10 @@ export component Dashboard inherits Window {
                             height: root.dev_page_height * 1px;
 
                             for d in root.devs: Rectangle {
-                                x: d.x * 1px;
+                                // 4 列铺满内容区：每列等宽，窄屏仍与 290px 设计宽度接近
+                                x: d.kind == "h" ? 0px : d.col * ((parent.width - 42px) / 4 + 14px);
                                 y: d.y * 1px;
-                                width: d.kind == "h" ? parent.width : 290px;
+                                width: d.kind == "h" ? parent.width : (parent.width - 42px) / 4;
                                 height: d.kind == "h" ? 34px : 290px;
 
                                 if d.kind == "h": TileHeader {
@@ -1352,74 +1516,81 @@ export component Dashboard inherits Window {
                         vertical-stretch: 1;
                         VerticalLayout {
                             width: 100%;
-                            spacing: 12px;
-                            for r in root.resources: Panel {
-                                height: (r.online || r.stale) ? 148px : 92px;
-                                fill: r.online ? #ffffff0b : (r.stale ? #ffffff09 : #ffffff06);
-                                VerticalLayout {
-                                    padding: 15px;
-                                    spacing: 9px;
-
-                                    HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                width: 100%;
+                                height: root.res_rows * 148px + (root.res_rows > 1 ? (root.res_rows - 1) * 12px : 0px);
+                                for r[idx] in root.resources: Panel {
+                                    x: (idx - Math.floor(idx / root.res_cols) * root.res_cols) * ((parent.width - 12px * (root.res_cols - 1)) / root.res_cols + 12px);
+                                    y: Math.floor(idx / root.res_cols) * 160px;
+                                    width: (parent.width - 12px * (root.res_cols - 1)) / root.res_cols;
+                                    height: (r.online || r.stale) ? 148px : 92px;
+                                    fill: r.online ? #ffffff0b : (r.stale ? #ffffff09 : #ffffff06);
+                                    VerticalLayout {
+                                        padding: 15px;
                                         spacing: 9px;
-                                        Text {
-                                            text: "●";
-                                            font-size: 11px;
-                                            color: r.online ? #5ee6b1 : (r.stale ? #ffc66d : #6d7890);
-                                            vertical-alignment: center;
-                                        }
-                                        Text {
-                                            text: r.name;
-                                            font-size: 21px;
-                                            font-weight: 700;
-                                            color: r.online ? #edf3fd : (r.stale ? #aab7cd : #7c89a1);
-                                            horizontal-stretch: 1;
-                                            horizontal-alignment: left;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        Text {
-                                            text: r.detail;
-                                            font-size: 13px;
-                                            color: #8292ac;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        Rectangle {
-                                            width: 56px;
-                                            height: 26px;
-                                            border-radius: 13px;
-                                            background: r.online ? #5ee6b11a : (r.stale ? #ffc66d1a : #ffffff0a);
+
+                                        HorizontalLayout {
+                                            spacing: 9px;
                                             Text {
-                                                text: r.status_t;
-                                                font-size: 12px;
-                                                color: r.online ? #72e3b6 : (r.stale ? #ffc66d : #7c89a1);
-                                                width: 100%;
-                                                height: 100%;
-                                                horizontal-alignment: center;
+                                                text: "●";
+                                                font-size: 11px;
+                                                color: r.online ? #5ee6b1 : (r.stale ? #ffc66d : #6d7890);
                                                 vertical-alignment: center;
                                             }
+                                            Text {
+                                                text: r.name;
+                                                font-size: 21px;
+                                                font-weight: 700;
+                                                color: r.online ? #edf3fd : (r.stale ? #aab7cd : #7c89a1);
+                                                horizontal-stretch: 1;
+                                                horizontal-alignment: left;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: r.detail;
+                                                font-size: 13px;
+                                                color: #8292ac;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Rectangle {
+                                                width: 56px;
+                                                height: 26px;
+                                                border-radius: 13px;
+                                                background: r.online ? #5ee6b11a : (r.stale ? #ffc66d1a : #ffffff0a);
+                                                Text {
+                                                    text: r.status_t;
+                                                    font-size: 12px;
+                                                    color: r.online ? #72e3b6 : (r.stale ? #ffc66d : #7c89a1);
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
                                         }
-                                    }
 
-                                    if r.online || r.stale: HorizontalLayout {
-                                        spacing: 18px;
-                                        MetricBar { label: "CPU"; value: r.cpu_t; pct: r.cpu; online: r.online; hot: r.cpu_hot; accent: #6dd6ff; }
-                                        MetricBar { label: "内存"; value: r.mem_t; pct: r.mem; online: r.online; hot: r.mem_hot; accent: #5ee6b1; }
-                                        MetricBar { label: "磁盘"; value: r.disk_t; pct: r.disk; online: r.online; hot: r.disk_hot; accent: #ffc66d; }
-                                    }
+                                        if r.online || r.stale: HorizontalLayout {
+                                            spacing: 18px;
+                                            MetricBar { label: "CPU"; value: r.cpu_t; pct: r.cpu; online: r.online; hot: r.cpu_hot; accent: #6dd6ff; }
+                                            MetricBar { label: "内存"; value: r.mem_t; pct: r.mem; online: r.online; hot: r.mem_hot; accent: #5ee6b1; }
+                                            MetricBar { label: "磁盘"; value: r.disk_t; pct: r.disk; online: r.online; hot: r.disk_hot; accent: #ffc66d; }
+                                        }
 
-                                    if r.online || r.stale: HorizontalLayout {
-                                        spacing: 12px;
-                                        Text { text: r.net_t == "" ? "" : "网速 " + r.net_t; font-size: 14px; color: #7bdcff; vertical-alignment: center; overflow: elide; }
-                                        Text { text: r.gpu_t; font-size: 14px; color: #b8a7ff; vertical-alignment: center; overflow: elide; }
-                                        Text {
-                                            text: r.temp_t == "" ? "" : "温度 " + r.temp_t;
-                                            font-size: 14px;
-                                            color: r.temp_hot ? #ff7b85 : #94a5c1;
-                                            horizontal-stretch: 1;
-                                            vertical-alignment: center;
-                                            overflow: elide;
+                                        if r.online || r.stale: HorizontalLayout {
+                                            spacing: 12px;
+                                            Text { text: r.net_t == "" ? "" : "网速 " + r.net_t; font-size: 14px; color: #7bdcff; vertical-alignment: center; overflow: elide; }
+                                            Text { text: r.gpu_t; font-size: 14px; color: #b8a7ff; vertical-alignment: center; overflow: elide; }
+                                            Text {
+                                                text: r.temp_t == "" ? "" : "温度 " + r.temp_t;
+                                                font-size: 14px;
+                                                color: r.temp_hot ? #ff7b85 : #94a5c1;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
                                         }
                                     }
                                 }
@@ -1809,12 +1980,15 @@ export component Dashboard inherits Window {
                         vertical-stretch: 1;
                         VerticalLayout {
                             width: 100%;
-                            spacing: 14px;
-                            for c in root.cams: HorizontalLayout {
-                                alignment: center;
-                                CamCard {
-                                    width: root.cams.length == 1 ? 860px : 760px;
-                                    img_height: root.cams.length == 1 ? 420px : 350px;
+                            alignment: start;
+                            Rectangle {
+                                width: 100%;
+                                height: root.cam_rows * (root.cam_max_img_h + 52px) + (root.cam_rows > 1 ? (root.cam_rows - 1) * 14px : 0px);
+                                for c[idx] in root.cams: CamCard {
+                                    x: (idx - Math.floor(idx / root.cam_cols) * root.cam_cols) * (root.cam_card_w + 14px);
+                                    y: Math.floor(idx / root.cam_cols) * (root.cam_max_img_h + 52px + 14px);
+                                    width: root.cam_card_w;
+                                    max_img_height: root.cam_max_img_h;
                                     idx: c.idx;
                                     cam_name: c.name;
                                     cam_img: c.img;

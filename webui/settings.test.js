@@ -227,5 +227,37 @@ t('groupByDevice 归属组名取 devices 映射', () => {
   assert.strictEqual(groups[1].ents[1].entity_id, 'sensor.c');
 });
 
+t('WEATHER_CITIES 预置合法且含默认广州', () => {
+  assert.ok(S.WEATHER_CITIES.length > 20);
+  const names = {};
+  S.WEATHER_CITIES.forEach((c) => {
+    assert.ok(c.region && c.name, '名称与分组不能为空');
+    assert.ok(c.lat >= -90 && c.lat <= 90, c.name + ' 纬度越界');
+    assert.ok(c.lon >= -180 && c.lon <= 180, c.name + ' 经度越界');
+    assert.ok(!names[c.name], '城市重名: ' + c.name);
+    names[c.name] = true;
+  });
+  const gz = S.findWeatherCity('广州');
+  assert.ok(gz);
+  assert.strictEqual(gz.lat, 23.1294);
+  assert.strictEqual(gz.lon, 113.2644);
+  assert.strictEqual(S.weatherOptionValue(gz), '广州|23.1294|113.2644');
+  assert.strictEqual(S.findWeatherCity('不存在'), null);
+});
+
+t('sanitizeCountdowns 过滤空名/坏日期并保留每年标记', () => {
+  const out = S.sanitizeCountdowns([
+    { name: ' 生日 ', date: '2027-03-05', repeat: true },
+    { name: '', date: '2027-01-01' },
+    { name: '坏日期', date: '2027-13-40' },
+    { name: '假期', date: '2027-10-01' },
+    null,
+  ]);
+  assert.deepStrictEqual(out, [
+    { name: '生日', date: '2027-03-05', repeat: true },
+    { name: '假期', date: '2027-10-01', repeat: false },
+  ]);
+});
+
 console.log(`== settings.js test: pass=${pass} fail=${fail} ==`);
 process.exit(fail === 0 ? 0 : 1);

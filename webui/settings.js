@@ -7,6 +7,97 @@
   'use strict';
   var PAGE_KEYS = ['info', 'devices', 'resources', 'life', 'monitor'];
 
+  // 天气地区预置（名称 + 经纬度，坐标保留 4 位小数；设置页选项值 = 名称|纬度|经度）
+  var WEATHER_CITIES = [
+    { region: '直辖市', name: '北京', lat: 39.9042, lon: 116.4074 },
+    { region: '直辖市', name: '上海', lat: 31.2304, lon: 121.4737 },
+    { region: '直辖市', name: '天津', lat: 39.3434, lon: 117.3616 },
+    { region: '直辖市', name: '重庆', lat: 29.563, lon: 106.5516 },
+    { region: '广东', name: '广州', lat: 23.1294, lon: 113.2644 },
+    { region: '广东', name: '深圳', lat: 22.5431, lon: 114.0579 },
+    { region: '广东', name: '珠海', lat: 22.2707, lon: 113.5767 },
+    { region: '广东', name: '佛山', lat: 23.0215, lon: 113.1214 },
+    { region: '广东', name: '东莞', lat: 23.0207, lon: 113.7518 },
+    { region: '广东', name: '中山', lat: 22.5176, lon: 113.3928 },
+    { region: '广东', name: '惠州', lat: 23.1115, lon: 114.4161 },
+    { region: '广东', name: '汕头', lat: 23.3541, lon: 116.682 },
+    { region: '广东', name: '湛江', lat: 21.2707, lon: 110.3594 },
+    { region: '浙江', name: '杭州', lat: 30.2741, lon: 120.1551 },
+    { region: '浙江', name: '宁波', lat: 29.8683, lon: 121.544 },
+    { region: '浙江', name: '温州', lat: 27.9938, lon: 120.6994 },
+    { region: '江苏', name: '南京', lat: 32.0603, lon: 118.7969 },
+    { region: '江苏', name: '苏州', lat: 31.2989, lon: 120.5853 },
+    { region: '江苏', name: '无锡', lat: 31.4912, lon: 120.3119 },
+    { region: '四川', name: '成都', lat: 30.5728, lon: 104.0668 },
+    { region: '四川', name: '绵阳', lat: 31.4675, lon: 104.6796 },
+    { region: '湖北', name: '武汉', lat: 30.5928, lon: 114.3055 },
+    { region: '湖北', name: '宜昌', lat: 30.6919, lon: 111.2865 },
+    { region: '湖南', name: '长沙', lat: 28.2282, lon: 112.9388 },
+    { region: '河南', name: '郑州', lat: 34.7466, lon: 113.6254 },
+    { region: '山东', name: '济南', lat: 36.6512, lon: 117.1201 },
+    { region: '山东', name: '青岛', lat: 36.0671, lon: 120.3826 },
+    { region: '河北', name: '石家庄', lat: 38.0428, lon: 114.5149 },
+    { region: '山西', name: '太原', lat: 37.8706, lon: 112.5489 },
+    { region: '陕西', name: '西安', lat: 34.3416, lon: 108.9398 },
+    { region: '辽宁', name: '沈阳', lat: 41.8057, lon: 123.4315 },
+    { region: '辽宁', name: '大连', lat: 38.914, lon: 121.6147 },
+    { region: '吉林', name: '长春', lat: 43.8171, lon: 125.3235 },
+    { region: '黑龙江', name: '哈尔滨', lat: 45.8038, lon: 126.5349 },
+    { region: '安徽', name: '合肥', lat: 31.8206, lon: 117.2272 },
+    { region: '福建', name: '福州', lat: 26.0745, lon: 119.2965 },
+    { region: '福建', name: '厦门', lat: 24.4798, lon: 118.0894 },
+    { region: '福建', name: '泉州', lat: 24.8741, lon: 118.6757 },
+    { region: '江西', name: '南昌', lat: 28.682, lon: 115.8579 },
+    { region: '广西', name: '南宁', lat: 22.817, lon: 108.3665 },
+    { region: '广西', name: '桂林', lat: 25.2742, lon: 110.29 },
+    { region: '海南', name: '海口', lat: 20.044, lon: 110.1999 },
+    { region: '海南', name: '三亚', lat: 18.2528, lon: 109.5119 },
+    { region: '云南', name: '昆明', lat: 25.0389, lon: 102.7183 },
+    { region: '贵州', name: '贵阳', lat: 26.647, lon: 106.6302 },
+    { region: '甘肃', name: '兰州', lat: 36.0611, lon: 103.8343 },
+    { region: '青海', name: '西宁', lat: 36.6171, lon: 101.7782 },
+    { region: '宁夏', name: '银川', lat: 38.4872, lon: 106.2309 },
+    { region: '新疆', name: '乌鲁木齐', lat: 43.8256, lon: 87.6168 },
+    { region: '西藏', name: '拉萨', lat: 29.652, lon: 91.1721 },
+    { region: '内蒙古', name: '呼和浩特', lat: 40.8426, lon: 111.7492 },
+    { region: '港澳台', name: '香港', lat: 22.3193, lon: 114.1694 },
+    { region: '港澳台', name: '澳门', lat: 22.1987, lon: 113.5439 },
+    { region: '港澳台', name: '台北', lat: 25.033, lon: 121.5654 }
+  ];
+
+  function findWeatherCity(name) {
+    for (var i = 0; i < WEATHER_CITIES.length; i++) {
+      if (WEATHER_CITIES[i].name === name) return WEATHER_CITIES[i];
+    }
+    return null;
+  }
+  function weatherOptionValue(c) {
+    return c.name + '|' + c.lat + '|' + c.lon;
+  }
+
+  // 倒数日：过滤空名称/非法日期（YYYY-MM-DD），最多 12 条
+  function validCountdownDate(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    var y = parseInt(s.slice(0, 4), 10);
+    var m = parseInt(s.slice(5, 7), 10);
+    var d = parseInt(s.slice(8, 10), 10);
+    if (m < 1 || m > 12 || d < 1) return false;
+    var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    var maxd = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+    return d <= maxd;
+  }
+  function sanitizeCountdowns(list) {
+    var out = [];
+    (list || []).forEach(function (it) {
+      if (!it) return;
+      var name = String(it.name || '').trim().slice(0, 24);
+      var date = String(it.date || '').trim();
+      if (!name || !validCountdownDate(date)) return;
+      out.push({ name: name, date: date, repeat: !!it.repeat });
+    });
+    return out.slice(0, 12);
+  }
+
   // 配置页开关：缺失键默认 true；全关时强制 info（与 Rust sanitize 一致）
   function sanitizePages(p) {
     var out = {};
@@ -163,6 +254,10 @@
 
   return {
     PAGE_KEYS: PAGE_KEYS,
+    WEATHER_CITIES: WEATHER_CITIES,
+    findWeatherCity: findWeatherCity,
+    weatherOptionValue: weatherOptionValue,
+    sanitizeCountdowns: sanitizeCountdowns,
     sanitizePages: sanitizePages,
     initEntState: initEntState,
     collectLists: collectLists,

@@ -76,6 +76,11 @@ textarea{width:100%;min-height:70px;resize:vertical}
 .host .l1,.host .l2{display:flex;gap:8px;align-items:center}
 .host .l2{margin-top:6px}
 .host input.url{flex:1;min-width:0}
+/* 倒数日行 */
+.cdrow{border-bottom:1px dashed var(--line);padding:8px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cdrow:last-child{border-bottom:none}
+.cdrow input.nm{flex:1;min-width:80px}
+.cdrow label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--dim);flex:0 0 auto}
 .tip{color:var(--dim);font-size:11px;flex:0 0 auto}
 .tip.ok{color:var(--ok)}.tip.bad{color:var(--bad)}
 button.ghost{background:#2b3a5c;color:#dbe6f7;border:none;border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer}
@@ -98,7 +103,8 @@ input[type=range]{flex:1}
 <div id="row">
 <nav id="rail">
   <button class="tab active" data-t="pages" title="页面编排"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg></span><span class="txt">页面编排</span></button>
-  <button class="tab" data-t="home" title="首页开关"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="5" width="13" height="6" rx="3"/><circle cx="10.5" cy="8" r="2"/></svg></span><span class="txt">首页开关</span></button>
+  <button class="tab" data-t="weather" title="天气"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M12.6 3.4l-1 1M4.4 11.6l-1 1"/></svg></span><span class="txt">天气</span></button>
+  <button class="tab" data-t="countdown" title="倒数日"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5 1.8v2.4M11 1.8v2.4"/></svg></span><span class="txt">倒数日</span></button>
   <button class="tab" data-t="screen" title="屏幕"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="8" rx="1.5"/><path d="M5 13.5h6M8 10.5v3"/></svg></span><span class="txt">屏幕</span></button>
   <button class="tab" data-t="hosts" title="资源主机"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg></span><span class="txt">资源主机</span></button>
   <button class="tab" data-t="devices" title="设备名单"><span class="ico"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3h8M5.5 8h8M5.5 13h8M2.5 3h.01M2.5 8h.01M2.5 13h.01"/></svg></span><span class="txt">设备名单</span></button>
@@ -134,12 +140,40 @@ input[type=range]{flex:1}
      </select>
     </label>
    </div>
+   <div class="pane"><h3>首页快捷开关</h3>
+    <div class="sub">选择显示在首页「设备控制」区的设备，支持开关 / 灯 / 风扇 / 加湿器；留空则不显示。保存后 1–4 秒生效。</div>
+    <label class="row">列数
+     <select id="homeCols">
+      <option value="1">1 列</option><option value="2">2 列</option>
+      <option value="3">3 列</option><option value="4">4 列</option>
+     </select>
+    </label>
+    <label class="row">行数
+     <select id="homeRows">
+      <option value="1">1 行</option><option value="2">2 行</option>
+      <option value="3">3 行</option><option value="4">4 行</option>
+     </select>
+    </label>
+    <div class="sub" id="homeCount"></div>
+    <div id="homeSlots"></div>
+   </div>
   </section>
 
-  <section id="t-home" class="tabpane" hidden>
-   <div class="pane"><h3>首页快捷开关（8 个）</h3>
-    <div class="sub">选择显示在首页「设备控制」区的设备，支持开关 / 灯 / 风扇 / 加湿器；留空则不显示。保存后 1–4 秒生效。</div>
-    <div id="homeSlots"></div>
+  <section id="t-weather" class="tabpane" hidden>
+   <div class="pane"><h3>天气地区</h3>
+    <div class="sub">选择看板天气卡片使用的城市，保存后 1–4 秒在信息页生效；地区名会显示在天气卡片顶部。</div>
+    <label class="row">地区
+     <select id="weatherCity" style="flex:1;min-width:0"></select>
+    </label>
+    <div class="sub" id="weatherNow" style="margin:0"></div>
+   </div>
+  </section>
+
+  <section id="t-countdown" class="tabpane" hidden>
+   <div class="pane"><h3>倒数日</h3>
+    <div class="sub">最多 12 个；日期格式 YYYY-MM-DD，勾选「每年」按周年循环（生日 / 纪念日）。保存后 1–4 秒在信息页显示。</div>
+    <div id="countdowns"></div>
+    <div style="margin-top:8px"><button id="addCountdown" type="button" class="add">+ 添加倒数日</button></div>
    </div>
   </section>
 
@@ -224,10 +258,43 @@ input[type=range]{flex:1}
   var searchKeyword = '';
   var entState = {};    // eid -> {show,fav}（含磁盘初始值，保证未交互实体不丢）
   var diskFav = [], diskHid = [];
-  var homeSwitchVals = [];   // 首页 8 个开关槽位：entity_id 或空字符串
+  var homeSwitchVals = [];   // 首页 16 个开关槽位：entity_id 或空字符串
+  var homeCols = 2, homeRows = 4;
+  var countdownRows = [];    // 倒数日 [{name,date,repeat}]
 
   function apiGET(p){ return fetch(ROOT+p).then(function(r){return r.json();}); }
   function apiPOST(p, body){ return fetch(ROOT+p, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(function(r){return r.json();}); }
+
+  function updateWeatherNow(){
+    var sel = document.getElementById('weatherCity');
+    var nowEl = document.getElementById('weatherNow');
+    if(!sel || !nowEl) return;
+    var parts = String(sel.value || '').split('|');
+    nowEl.textContent = (parts.length === 3) ? ('坐标 ' + parts[1] + ', ' + parts[2]) : '';
+  }
+  function renderWeatherCities(){
+    var sel = document.getElementById('weatherCity'); if(!sel) return;
+    sel.innerHTML = '';
+    var groups = [];
+    S.WEATHER_CITIES.forEach(function(c){
+      var g = null;
+      for(var i = 0; i < groups.length; i++){ if(groups[i].region === c.region){ g = groups[i]; break; } }
+      if(!g){ g = { region: c.region, list: [] }; groups.push(g); }
+      g.list.push(c);
+    });
+    groups.forEach(function(g){
+      var og = document.createElement('optgroup'); og.label = g.region;
+      g.list.forEach(function(c){
+        var op = document.createElement('option');
+        op.value = S.weatherOptionValue(c);
+        op.textContent = c.name;
+        og.appendChild(op);
+      });
+      sel.appendChild(og);
+    });
+    sel.onchange = updateWeatherNow;
+    updateWeatherNow();
+  }
 
   function renderEnts(){
     var box = document.getElementById('ents'); box.innerHTML = '';
@@ -312,10 +379,16 @@ input[type=range]{flex:1}
   function renderHomeSwitches(){
     var box = document.getElementById('homeSlots'); if(!box) return;
     box.innerHTML = '';
-    for(var i = 0; i < 8; i++){
+    var n = homeCols * homeRows;
+    var cntEl = document.getElementById('homeCount');
+    if (cntEl) cntEl.textContent = '当前 ' + homeCols + ' × ' + homeRows + ' = ' + n + ' 个开关（按行优先排列）';
+    for(var i = 0; i < n; i++){
       var row = document.createElement('label'); row.className = 'row';
-      var lab = document.createElement('span'); lab.textContent = '开关 ' + (i + 1);
-      lab.style.width = '4.2em'; lab.style.flex = '0 0 auto';
+      var lab = document.createElement('span');
+      var rr = Math.floor(i / homeCols) + 1;
+      var cc = (i - Math.floor(i / homeCols) * homeCols) + 1;
+      lab.textContent = '第' + rr + '行第' + cc + '列';
+      lab.style.width = '6.4em'; lab.style.flex = '0 0 auto';
       var sel = document.createElement('select'); sel.style.flex = '1'; sel.style.minWidth = '0';
       var cur = homeSwitchVals[i] || '';
       var opt0 = document.createElement('option'); opt0.value = ''; opt0.textContent = '未设置';
@@ -338,6 +411,53 @@ input[type=range]{flex:1}
       row.appendChild(lab); row.appendChild(sel);
       box.appendChild(row);
     }
+  }
+  function applyHomeGrid(){
+    var cEl = document.getElementById('homeCols'), rEl = document.getElementById('homeRows');
+    if (!cEl || !rEl) return;
+    homeCols = Math.max(1, Math.min(4, parseInt(cEl.value, 10) || 2));
+    var maxRows = 4;
+    for (var i = 0; i < rEl.options.length; i++){
+      var v = parseInt(rEl.options[i].value, 10);
+      rEl.options[i].disabled = v > maxRows;
+    }
+    homeRows = Math.max(1, Math.min(maxRows, parseInt(rEl.value, 10) || maxRows));
+    rEl.value = String(homeRows);
+    renderHomeSwitches();
+  }
+  function renderCountdowns(){
+    var box = document.getElementById('countdowns'); if(!box) return;
+    box.innerHTML = '';
+    countdownRows.forEach(function(cd, idx){
+      var row = document.createElement('div'); row.className = 'cdrow';
+      var nm = document.createElement('input'); nm.type='text'; nm.className='nm'; nm.placeholder='名称，如 生日'; nm.value = cd.name || '';
+      nm.oninput = function(){ countdownRows[idx].name = nm.value; };
+      var dt = document.createElement('input'); dt.type='date'; dt.value = cd.date || '';
+      dt.onchange = function(){ countdownRows[idx].date = dt.value; };
+      var rep = document.createElement('label');
+      var cb = document.createElement('input'); cb.type='checkbox'; cb.checked = !!cd.repeat;
+      cb.onchange = function(){ countdownRows[idx].repeat = cb.checked; };
+      var repTxt = document.createElement('span'); repTxt.textContent = '每年';
+      rep.appendChild(cb); rep.appendChild(repTxt);
+      var del = document.createElement('button'); del.type='button'; del.className='danger'; del.textContent='删除';
+      del.onclick = function(){ countdownRows.splice(idx, 1); renderCountdowns(); };
+      row.appendChild(nm); row.appendChild(dt); row.appendChild(rep); row.appendChild(del);
+      box.appendChild(row);
+    });
+    if (!countdownRows.length) box.innerHTML = '<div class="sub">暂无倒数日</div>';
+  }
+  var cdAddEl = document.getElementById('addCountdown');
+  if (cdAddEl) cdAddEl.addEventListener('click', function(){
+    if (countdownRows.length >= 12) return;
+    countdownRows.push({ name: '', date: '', repeat: false });
+    renderCountdowns();
+    var box = document.getElementById('countdowns'); var last = box.lastElementChild;
+    if (last){ var inp = last.querySelector('input'); if (inp) inp.focus(); }
+  });
+  var hcEl = document.getElementById('homeCols'), hrEl = document.getElementById('homeRows');
+  if (hcEl && hrEl){
+    hcEl.onchange = function(){ applyHomeGrid(); };
+    hrEl.onchange = function(){ applyHomeGrid(); };
   }
   function loadCfg(){
     return apiGET('api/config').then(function(d){
@@ -377,9 +497,43 @@ input[type=range]{flex:1}
         var nowEl = document.getElementById('resolutionNow');
         if (nowEl) nowEl.textContent = curRes ? ('当前 ' + curRes) : '';
       }
+      var wcEl = document.getElementById('weatherCity');
+      if (wcEl){
+        var wcName = String(c.weather_city || '广州');
+        var wcLat = (typeof c.weather_lat === 'number') ? c.weather_lat : 23.1294;
+        var wcLon = (typeof c.weather_lon === 'number') ? c.weather_lon : 113.2644;
+        var wantVal = wcName + '|' + wcLat + '|' + wcLon;
+        var wcFound = false;
+        for (var wi = 0; wi < wcEl.options.length; wi++){
+          if (wcEl.options[wi].value === wantVal){ wcFound = true; break; }
+        }
+        if (!wcFound){
+          var wcPreset = S.findWeatherCity(wcName);
+          if (wcPreset){
+            wantVal = S.weatherOptionValue(wcPreset);
+          } else {
+            var wcOp = document.createElement('option');
+            wcOp.value = wantVal;
+            wcOp.textContent = wcName + '（自定义）';
+            wcEl.appendChild(wcOp);
+          }
+        }
+        wcEl.value = wantVal;
+        updateWeatherNow();
+      }
       homeSwitchVals = [];
       var hs = c.home_switches || [];
-      for (var hi = 0; hi < 8; hi++) homeSwitchVals[hi] = hs[hi] || '';
+      for (var hi = 0; hi < 16; hi++) homeSwitchVals[hi] = hs[hi] || '';
+      var hcSel = document.getElementById('homeCols'), hrSel = document.getElementById('homeRows');
+      if (hcSel && hrSel){
+        hcSel.value = String(Math.max(1, Math.min(4, parseInt(c.home_cols, 10) || 2)));
+        hrSel.value = String(Math.max(1, Math.min(4, parseInt(c.home_rows, 10) || 4)));
+        applyHomeGrid();
+      }
+      countdownRows = (c.countdowns || []).map(function(x){
+        return { name: String(x && x.name || ''), date: String(x && x.date || ''), repeat: !!(x && x.repeat) };
+      }).slice(0, 12);
+      renderCountdowns();
       var bri = (typeof c.brightness === 'number' && c.brightness > 0)
         ? c.brightness : ((d.display && d.display.brightness) || 50);
       bri = Math.max(1, Math.min(100, bri));
@@ -485,6 +639,17 @@ input[type=range]{flex:1}
     if ([0,90,180,270].indexOf(rot) < 0) rot = 0;
     var bri = parseInt(document.getElementById('brightness').value, 10);
     if (!(bri >= 1 && bri <= 100)) bri = 50;
+    var wcSel = document.getElementById('weatherCity');
+    var wcName = '广州', wcLat = 23.1294, wcLon = 113.2644;
+    if (wcSel && wcSel.value){
+      var wparts = String(wcSel.value).split('|');
+      if (wparts.length === 3 && wparts[0]){
+        var wla = parseFloat(wparts[1]), wlo = parseFloat(wparts[2]);
+        if (isFinite(wla) && wla >= -90 && wla <= 90) wcLat = wla;
+        if (isFinite(wlo) && wlo >= -180 && wlo <= 180) wcLon = wlo;
+        wcName = wparts[0];
+      }
+    }
     var body = { config: { pages: S.sanitizePages(pages),
                            rotate_seconds: parseInt(document.getElementById('rotate').value,10),
                            refresh_seconds: parseInt(document.getElementById('refresh').value,10),
@@ -492,9 +657,12 @@ input[type=range]{flex:1}
                            auto_brightness: !!document.getElementById('auto_brightness').checked,
                            screen_timeout: parseInt(document.getElementById('screen_timeout').value, 10) || 0,
                            resolution: document.getElementById('resolution').value || '',
+                           weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
+                           home_cols: homeCols, home_rows: homeRows,
+                           countdowns: S.sanitizeCountdowns(countdownRows),
                            home_switches: (function(){
                              var out = [];
-                             for (var i = 0; i < 8; i++) out.push(String(homeSwitchVals[i] || '').trim());
+                             for (var i = 0; i < 16; i++) out.push(String(homeSwitchVals[i] || '').trim());
                              return out;
                            })() },
                  favorites: [], hidden: [] };
@@ -630,6 +798,7 @@ input[type=range]{flex:1}
 
   // 先读配置（拿磁盘名单），再读实体列表（用名单初始化勾选）——串行避免竞态
   // 主机区独立加载（不依赖 HA），HA 不可达时仍可管理资源主机
+  renderWeatherCities();
   loadCfg().then(loadEnts);
   loadHosts();
 })();

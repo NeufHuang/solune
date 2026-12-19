@@ -8,10 +8,11 @@ use slint::{ModelRc, Timer, TimerMode, VecModel};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const LAT: f64 = 23.1294;
-const LON: f64 = 113.2644;
+const DEFAULT_WEATHER_CITY: &str = "广州";
+const DEFAULT_LAT: f64 = 23.1294;
+const DEFAULT_LON: f64 = 113.2644;
 const HA: &str = "http://127.0.0.1:8123";
 const CLIENT_ID: &str = "http://127.0.0.1:8123/";
 
@@ -76,6 +77,14 @@ impl Default for PagesCfg {
         Self { info: true, devices: true, resources: true, life: true, monitor: true }
     }
 }
+#[derive(Clone, serde::Deserialize, Default)]
+#[serde(default)]
+struct CountdownItem {
+    name: String,
+    date: String,
+    repeat: bool,
+}
+
 #[derive(Clone, serde::Deserialize)]
 #[serde(default)]
 struct SoluneCfg {
@@ -83,6 +92,12 @@ struct SoluneCfg {
     rotate_seconds: i64,
     refresh_seconds: u64,
     home_switches: Vec<String>,
+    home_cols: u32,
+    home_rows: u32,
+    countdowns: Vec<CountdownItem>,
+    weather_city: String,
+    weather_lat: f64,
+    weather_lon: f64,
 }
 impl Default for SoluneCfg {
     fn default() -> Self {
@@ -91,6 +106,12 @@ impl Default for SoluneCfg {
             rotate_seconds: 0,
             refresh_seconds: 4,
             home_switches: Vec::new(),
+            home_cols: 2,
+            home_rows: 4,
+            countdowns: Vec::new(),
+            weather_city: DEFAULT_WEATHER_CITY.to_string(),
+            weather_lat: DEFAULT_LAT,
+            weather_lon: DEFAULT_LON,
         }
     }
 }
@@ -106,9 +127,52 @@ impl SoluneCfg {
         self.refresh_seconds = self.refresh_seconds.clamp(2, 30);
         self.home_switches = std::mem::take(&mut self.home_switches)
             .into_iter()
-            .take(8)
+            .take(16)
             .map(|s| s.trim().to_string())
             .collect();
+        self.home_cols = self.home_cols.clamp(1, 4);
+        self.home_rows = self.home_rows.clamp(1, 4);
+        self.countdowns = std::mem::take(&mut self.countdowns)
+            .into_iter()
+            .filter_map(|it| {
+                let name: String = it
+                    .name
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(24)
+                    .collect();
+                let name = name.trim().to_string();
+                let date = it.date.trim().to_string();
+                let db = date.as_bytes();
+                if name.is_empty()
+                    || date.len() != 10
+                    || db[4] != b'-'
+                    || db[7] != b'-'
+                    || chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err()
+                {
+                    return None;
+                }
+                Some(CountdownItem { name, date, repeat: it.repeat })
+            })
+            .take(12)
+            .collect();
+        self.weather_city = self
+            .weather_city
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(24)
+            .collect();
+        if self.weather_city.is_empty() {
+            self.weather_city = DEFAULT_WEATHER_CITY.to_string();
+        }
+        if !(self.weather_lat.is_finite() && (-90.0..=90.0).contains(&self.weather_lat)) {
+            self.weather_lat = DEFAULT_LAT;
+        }
+        if !(self.weather_lon.is_finite() && (-180.0..=180.0).contains(&self.weather_lon)) {
+            self.weather_lon = DEFAULT_LON;
+        }
         self
     }
     fn enabled_pages(&self) -> Vec<i32> {
@@ -154,6 +218,14 @@ fn apply_cfg(ui: &Dashboard, c: &SoluneCfg) {
     ui.set_page_resources_enabled(c.pages.resources);
     ui.set_page_life_enabled(c.pages.life);
     ui.set_page_monitor_enabled(c.pages.monitor);
+    ui.set_weather_place(c.weather_city.as_str().into());
+    ui.set_home_cols(c.home_cols as i32);
+    ui.set_home_rows(c.home_rows as i32);
+    apply_countdowns(ui, c);
+}
+
+fn home_slot_count(c: &SoluneCfg) -> usize {
+    (c.home_cols * c.home_rows) as usize
 }
 fn touch_now(lt: &std::sync::atomic::AtomicI64) {
     lt.store(Local::now().timestamp(), std::sync::atomic::Ordering::Relaxed);
@@ -558,7 +630,7 @@ fn build_home_switches(
 ) -> Vec<HomeSwitchRow> {
     ids.iter()
         .enumerate()
-        .take(8)
+        .take(16)
         .filter_map(|(i, raw)| {
             let eid = raw.trim();
             if eid.is_empty() {
@@ -593,18 +665,131 @@ fn build_home_switches(
         .collect()
 }
 
-/// 把已有开关按行优先拆成左右两列（0,2,4,6 / 1,3,5,7），首页只用有配置的槽位。
-fn split_home_columns(rows: Vec<HomeSwitchRow>) -> (Vec<HomeSwitchRow>, Vec<HomeSwitchRow>) {
-    let mut left = Vec::new();
-    let mut right = Vec::new();
-    for (pos, row) in rows.into_iter().enumerate() {
-        if pos % 2 == 0 {
-            left.push(row);
+struct ClockMedia {
+    title: String,
+    sub: String,
+    playing: bool,
+    eid: String,
+}
+
+fn is_xiaoai_speaker(eid: &str, e: &serde_json::Value, meta: Option<&EntityMeta>) -> bool {
+    let name = e["attributes"]["friendly_name"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase();
+    let dev = meta.map(|m| m.device_name.to_lowercase()).unwrap_or_default();
+    let id = eid.to_lowercase();
+    let hay = format!("{} {} {}", id, name, dev);
+    hay.contains("小爱")
+        || hay.contains("xiaomi")
+        || hay.contains("xiaoai")
+        || hay.contains("xiao_ai")
+        || hay.contains("mi ai speaker")
+}
+
+/// 时间块的小爱音响迷你播放条。
+/// 同一台音箱在 HA 里常有两个 media_player（Xiaomi Miot + DLNA），按 MAC 归组：
+/// 状态取组内任一 playing/paused，控制优先选支持暂停/上一首/下一首的实体（MIoT），
+/// 歌名/歌手取组内非空值（通常只有 DLNA 实体有）。空闲/不可用/未播放返回 None（不显示）。
+fn find_clock_media(
+    states: &[serde_json::Value],
+    metas: &HashMap<String, EntityMeta>,
+) -> Option<ClockMedia> {
+    let mut groups: HashMap<String, Vec<&serde_json::Value>> = HashMap::new();
+    for e in states {
+        let eid = e["entity_id"].as_str().unwrap_or("");
+        if !eid.starts_with("media_player.") {
+            continue;
+        }
+        let key = metas
+            .get(eid)
+            .map(|m| m.mac.trim().to_lowercase())
+            .filter(|m| !m.is_empty())
+            .map(|m| format!("mac:{}", m))
+            .unwrap_or_else(|| format!("eid:{}", eid));
+        groups.entry(key).or_default().push(e);
+    }
+    let mut best: Option<((u8, u8), ClockMedia)> = None;
+    for members in groups.values() {
+        let is_xiaoai = members.iter().any(|e| {
+            let eid = e["entity_id"].as_str().unwrap_or("");
+            is_xiaoai_speaker(eid, e, metas.get(eid))
+        });
+        if !is_xiaoai {
+            continue;
+        }
+        let playing = members.iter().any(|e| e["state"] == "playing");
+        let paused = members.iter().any(|e| e["state"] == "paused");
+        if !playing && !paused {
+            continue;
+        }
+        let mut ctl: Option<&serde_json::Value> = None;
+        let mut ctl_score = -1i32;
+        for e in members {
+            let f = e["attributes"]["supported_features"].as_u64().unwrap_or(0);
+            let mut score = 0;
+            if f & 1 != 0 { score += 1; }         // PAUSE
+            if f & (1 << 4) != 0 { score += 1; }  // PREVIOUS_TRACK
+            if f & (1 << 5) != 0 { score += 1; }  // NEXT_TRACK
+            if f & (1 << 14) != 0 { score += 1; } // PLAY
+            if score > ctl_score {
+                ctl_score = score;
+                ctl = Some(e);
+            }
+        }
+        let ctl = ctl?;
+        let eid = ctl["entity_id"].as_str().unwrap_or("").to_string();
+        let attr = |key: &str| -> String {
+            members
+                .iter()
+                .filter_map(|e| e["attributes"][key].as_str())
+                .map(|s| s.trim())
+                .find(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_string()
+        };
+        let real_title = attr("media_title");
+        let artist = attr("media_artist");
+        let has_real_title = !real_title.is_empty();
+        let title = if has_real_title {
+            real_title
         } else {
-            right.push(row);
+            members
+                .iter()
+                .filter_map(|e| e["attributes"]["friendly_name"].as_str())
+                .find(|s| s.contains("小爱"))
+                .or_else(|| {
+                    members
+                        .iter()
+                        .filter_map(|e| e["attributes"]["friendly_name"].as_str())
+                        .next()
+                })
+                .unwrap_or("小爱音箱")
+                .to_string()
+        };
+        let state_txt = if playing { "播放中" } else { "已暂停" };
+        let sub = if artist.is_empty() {
+            state_txt.to_string()
+        } else {
+            format!("{} · {}", state_txt, artist)
+        };
+        let score = (
+            if playing { 0u8 } else { 1u8 },
+            if has_real_title { 0u8 } else { 1u8 },
+        );
+        if best.as_ref().map(|(s, _)| score < *s).unwrap_or(true) {
+            best = Some((
+                score,
+                ClockMedia {
+                    title,
+                    sub,
+                    playing,
+                    eid,
+                },
+            ));
         }
     }
-    (left, right)
+    best.map(|(_, m)| m)
 }
 
 fn build_devs(
@@ -1157,6 +1342,7 @@ fn build_devs(
             val: 0.0,
             x: 0.0,
             y: cursor,
+            col: 0,
             icon: "".into(),
             l1: "".into(),
             l2: "".into(),
@@ -1180,6 +1366,7 @@ fn build_devs(
                 val: it.val,
                 x: col as f32 * (tile + gap),
                 y: cursor + r as f32 * (tile + gap),
+                col: col as i32,
                 icon: it.icon.as_str().into(),
                 l1: it.l1.as_str().into(),
                 l2: it.l2.as_str().into(),
@@ -1247,6 +1434,90 @@ fn apply_weather(ui: &Dashboard, s: &Snapshot) {
     ui.set_aqi(s.aqi.as_str().into());
     ui.set_hourly_text(s.hourly_text.as_str().into());
     ui.set_fcast(ModelRc::new(VecModel::from(s.fcast.clone())));
+}
+
+/// 切换天气地区时先清空旧地区数据，避免新地区名配旧数据造成误读；
+/// 新数据到达后由 apply_weather 覆盖。
+fn clear_weather(ui: &Dashboard) {
+    ui.set_temp("--".into());
+    ui.set_cond("--".into());
+    ui.set_m1("".into());
+    ui.set_m2("".into());
+    ui.set_aqi("".into());
+    ui.set_hourly_text("".into());
+    ui.set_fcast(ModelRc::new(VecModel::from(Vec::new())));
+}
+
+fn build_countdown_rows(items: &[CountdownItem], today: chrono::NaiveDate) -> Vec<CountdownRow> {
+    use chrono::{Datelike, NaiveDate};
+    struct Built {
+        name: String,
+        date_text: String,
+        remain_text: String,
+        days: i64,
+    }
+    let mut out: Vec<Built> = Vec::new();
+    for it in items {
+        let Ok(d) = NaiveDate::parse_from_str(it.date.trim(), "%Y-%m-%d") else { continue; };
+        let name = it.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let target = if it.repeat {
+            let (m, day) = (d.month(), d.day());
+            let mut y = today.year();
+            let mut cand = NaiveDate::from_ymd_opt(y, m, day);
+            // 2 月 29 日等：当年度无此日期时向后找最近的可出现年份
+            while cand.is_none() && y < today.year() + 8 {
+                y += 1;
+                cand = NaiveDate::from_ymd_opt(y, m, day);
+            }
+            let mut t = cand.unwrap_or(d);
+            if t < today {
+                let mut ny = today.year() + 1;
+                let mut next = NaiveDate::from_ymd_opt(ny, m, day);
+                while next.is_none() && ny < today.year() + 8 {
+                    ny += 1;
+                    next = NaiveDate::from_ymd_opt(ny, m, day);
+                }
+                if let Some(n) = next {
+                    t = n;
+                }
+            }
+            t
+        } else {
+            d
+        };
+        let days = (target - today).num_days();
+        let remain_text = if days == 0 {
+            "今天".to_string()
+        } else if days > 0 {
+            format!("还有 {} 天", days)
+        } else {
+            format!("已过 {} 天", -days)
+        };
+        let date_text = if it.repeat {
+            format!("每年 {:02}-{:02}", target.month(), target.day())
+        } else {
+            target.format("%Y-%m-%d").to_string()
+        };
+        out.push(Built { name: name.to_string(), date_text, remain_text, days });
+    }
+    // 未到期的按临近顺序在前，已过去的按最近在前
+    out.sort_by_key(|b| if b.days >= 0 { (0i64, b.days) } else { (1i64, -b.days) });
+    out.into_iter()
+        .map(|b| CountdownRow {
+            name: b.name.into(),
+            date_text: b.date_text.into(),
+            remain_text: b.remain_text.into(),
+            days: b.days.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        })
+        .collect()
+}
+
+fn apply_countdowns(ui: &Dashboard, c: &SoluneCfg) {
+    let rows = build_countdown_rows(&c.countdowns, Local::now().date_naive());
+    ui.set_countdowns(ModelRc::new(VecModel::from(rows)));
 }
 
 fn lerp_u8(a: u8, b: u8, t: f64) -> u8 {
@@ -1453,7 +1724,78 @@ fn mtime(path: &str) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
 }
 
+/// 解析 `xrandr --query` 首行里的当前屏幕分辨率（如 `current 2548 x 1365`）。
+fn parse_xrandr_current(line: &str) -> Option<(u32, u32)> {
+    let mut it = line.split_whitespace();
+    while let Some(t) = it.next() {
+        if t == "current" {
+            let w = it.next()?.parse::<u32>().ok()?;
+            if it.next()? != "x" {
+                return None;
+            }
+            let h = it.next()?.trim_end_matches(',').parse::<u32>().ok()?;
+            return Some((w, h));
+        }
+    }
+    None
+}
+
+fn screen_size() -> Option<(u32, u32)> {
+    let out = std::process::Command::new("xrandr")
+        .arg("--query")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let txt = String::from_utf8_lossy(&out.stdout);
+    parse_xrandr_current(txt.lines().next().unwrap_or(""))
+}
+
+/// 以 1366×768 为设计基准按屏幕分辨率等比缩放：取宽高比例中较小者，
+/// 保证逻辑画布不小于设计尺寸，避免高分辨率小屏或超宽屏下布局被挤坏。
+fn ui_scale_for(w: u32, h: u32) -> f64 {
+    ((w as f64 / 1366.0).min(h as f64 / 768.0)).clamp(0.4, 4.0)
+}
+
+/// 在创建窗口前设置 winit 的缩放系数；`SOLUNE_SCALE` 显式指定时优先。
+/// 返回 (生效缩放, 是否自动跟随屏幕尺寸)。
+fn init_ui_scale() -> (f64, bool) {
+    if let Ok(s) = std::env::var("SOLUNE_SCALE") {
+        if let Ok(v) = s.trim().parse::<f64>() {
+            if v > 0.0 {
+                std::env::set_var("WINIT_X11_SCALE_FACTOR", format!("{:.4}", v));
+                return (v, false);
+            }
+        }
+    }
+    match screen_size() {
+        Some((w, h)) => {
+            let s = ui_scale_for(w, h);
+            std::env::set_var("WINIT_X11_SCALE_FACTOR", format!("{:.4}", s));
+            (s, true)
+        }
+        None => (1.0, false),
+    }
+}
+
+/// 屏幕分辨率（或旋转）变化后，winit 的缩放系数只在启动时读取一次；
+/// 直接 exec 自身（保持同一进程与 X 会话），带上新的缩放系数和当前页。
+fn restart_with_scale(ui: &Dashboard, scale: f64) {
+    use std::os::unix::process::CommandExt;
+    let page = ui.get_page();
+    if let Ok(exe) = std::env::current_exe() {
+        let err = std::process::Command::new(exe)
+            .env("WINIT_X11_SCALE_FACTOR", format!("{:.4}", scale))
+            .env("SOLUNE_START_PAGE", page.to_string())
+            .exec();
+        eprintln!("solune: restart for scale {:.4} failed: {err}", scale);
+    }
+    std::process::exit(1);
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    let (ui_scale, auto_scale) = init_ui_scale();
     let ui = Dashboard::new()?;
     // 关闭 Slint 的松手惯性滑行：Flickable 的摩擦系数在库里写死（0.015），
     // 一次快滑会一路甩到底，中间位置很难停住。设为 Reduced 后拖动 1:1 跟手、松手即停。
@@ -1473,14 +1815,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let initial_cfg = cfg_arc.lock().unwrap().clone();
     apply_cfg(&ui, &initial_cfg);
     {
-        let (left, right) =
-            split_home_columns(build_home_switches(&[], &initial_cfg.home_switches));
-        ui.set_home_switches(ModelRc::new(VecModel::from(left)));
-        ui.set_home_switches_r(ModelRc::new(VecModel::from(right)));
+        let n = home_slot_count(&initial_cfg);
+        let ids: Vec<String> = initial_cfg.home_switches.iter().take(n).cloned().collect();
+        ui.set_home_switches(ModelRc::new(VecModel::from(build_home_switches(&[], &ids))));
     }
     let res_visible = Arc::new(std::sync::atomic::AtomicBool::new(
         ui.get_page() == 2 && initial_cfg.pages.resources,
     ));
+    // 天气地区：配置热读发现坐标变化时，通知天气线程立即重取
+    let (weather_tx, weather_rx) = std::sync::mpsc::channel::<(f64, f64)>();
+    let initial_weather_loc = (initial_cfg.weather_lat, initial_cfg.weather_lon);
     let last_touch: Arc<std::sync::atomic::AtomicI64> =
         Arc::new(std::sync::atomic::AtomicI64::new(Local::now().timestamp()));
 
@@ -1494,8 +1838,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let cfg_timer = cfg_arc.clone();
     let touch_timer = last_touch.clone();
     let res_visible_timer = res_visible.clone();
+    let weather_tx_timer = weather_tx.clone();
+    let mut last_weather_loc = initial_weather_loc;
     let mut last_cfg_m = mtime(&config_file());
     let mut last_rotate_ts = Local::now().timestamp();
+    let mut last_day = Local::now().date_naive();
+    let mut win_seen: (u32, u32) = (0, 0);
+    let mut settle = 2u8;
+    let mut scale_checked = false;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_secs(1), move || {
         if let Some(ui) = wk.upgrade() {
@@ -1511,10 +1861,22 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(c) = load_cfg_opt(&config_file()) {
                     last_cfg_m = m;
                     apply_cfg(&ui, &c);
+                    let loc = (c.weather_lat, c.weather_lon);
+                    if loc != last_weather_loc {
+                        last_weather_loc = loc;
+                        clear_weather(&ui);
+                        let _ = weather_tx_timer.send(loc);
+                    }
                     *cfg_timer.lock().unwrap() = c;
                 }
             }
             let c = cfg_timer.lock().unwrap().clone();
+            // 倒数日按天刷新（跨零点后「还有 N 天」自动更新）
+            let today = now.date_naive();
+            if today != last_day {
+                last_day = today;
+                apply_countdowns(&ui, &c);
+            }
             // 当前页被禁用 → 切到首个启用页
             if !c.enabled_pages().contains(&ui.get_page()) {
                 ui.set_page(c.next_page(ui.get_page()));
@@ -1531,6 +1893,26 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.get_page() == 2 && c.pages.resources,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            // 分辨率/旋转变化会改变全屏窗口的物理尺寸；等尺寸稳定后按新屏幕重算缩放，
+            // 需要时 exec 自身换一个缩放系数（winit 只读取一次环境变量）。
+            if auto_scale {
+                let sz = ui.window().size();
+                let cur = (sz.width, sz.height);
+                if cur != win_seen {
+                    win_seen = cur;
+                    settle = 2;
+                    scale_checked = false;
+                } else if settle > 0 {
+                    settle -= 1;
+                    if settle == 0 && !scale_checked {
+                        scale_checked = true;
+                        let want = ui_scale_for(cur.0, cur.1);
+                        if (want - ui_scale).abs() > 0.02 {
+                            restart_with_scale(&ui, want);
+                        }
+                    }
+                }
+            }
         }
     });
 
@@ -1538,32 +1920,50 @@ fn main() -> Result<(), slint::PlatformError> {
     let ww = ui.as_weak();
     let sun_w = sun_arc.clone();
     let out_w = outdoor_arc.clone();
+    let mut weather_loc = initial_weather_loc;
     std::thread::spawn(move || {
-        let p = provider::OpenMeteo { lat: LAT, lon: LON };
+        let mut next_fetch = Instant::now();
         loop {
-            // 取数失败（DNS/TLS/超时）时 60 秒后重试；成功后保持 15 分钟刷新，
-            // 避免一次失败就把天气卡空置 15 分钟。
-            let wait = match provider::DataProvider::fetch(&p) {
-                Ok(snap) => {
-                    *sun_w.lock().unwrap() = (snap.sunrise_h, snap.sunset_h);
-                    *out_w.lock().unwrap() = (
-                        snap.temp.clone(),
-                        format!("{:.0}%", snap.humidity),
-                    );
-                    let w = ww.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = w.upgrade() {
-                            apply_weather(&ui, &snap);
-                        }
-                    });
-                    Duration::from_secs(15 * 60)
+            let now = Instant::now();
+            if now >= next_fetch {
+                let p = provider::OpenMeteo { lat: weather_loc.0, lon: weather_loc.1 };
+                // 取数失败（DNS/TLS/超时）时 60 秒后重试；成功后保持 15 分钟刷新，
+                // 避免一次失败就把天气卡空置 15 分钟。
+                next_fetch = now + match provider::DataProvider::fetch(&p) {
+                    Ok(snap) => {
+                        *sun_w.lock().unwrap() = (snap.sunrise_h, snap.sunset_h);
+                        *out_w.lock().unwrap() = (
+                            snap.temp.clone(),
+                            format!("{:.0}%", snap.humidity),
+                        );
+                        let w = ww.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w.upgrade() {
+                                apply_weather(&ui, &snap);
+                            }
+                        });
+                        Duration::from_secs(15 * 60)
+                    }
+                    Err(e) => {
+                        eprintln!("weather fetch failed: {e}");
+                        Duration::from_secs(60)
+                    }
+                };
+                continue;
+            }
+            let wait = next_fetch - now;
+            match weather_rx.recv_timeout(wait) {
+                Ok(loc) => {
+                    if loc != weather_loc {
+                        weather_loc = loc;
+                        next_fetch = Instant::now(); // 换了地区，立即刷新
+                    }
                 }
-                Err(e) => {
-                    eprintln!("weather fetch failed: {e}");
-                    Duration::from_secs(60)
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(wait);
                 }
-            };
-            std::thread::sleep(wait);
+            }
         }
     });
 
@@ -1613,11 +2013,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let rt = std::fs::read_to_string(token_file()).unwrap_or_default().trim().to_string();
     let client = Arc::new(Mutex::new(HaClient::new(rt)));
     let mapping: Arc<Mutex<Mapping>> = Arc::new(Mutex::new(Vec::new()));
+    // 时间块迷你播放条当前控制实体（由 HA 轮询线程更新）
+    let now_eid: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
     // 设备 + 告警 + 门铃 轮询
     let wd = ui.as_weak();
     let client_poll = client.clone();
     let mapping_poll = mapping.clone();
+    let now_eid_poll = now_eid.clone();
     let out_dev = outdoor_arc.clone();
     let cfg_dev = cfg_arc.clone();
     std::thread::spawn(move || {
@@ -1660,9 +2063,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     if devs_changed {
                         last_dev_sig = Some(sig);
                     }
-                    // 首页 8 个快捷开关：按配置槽位取实体状态，内容变化才重建模型
-                    let home_ids = cfg_dev.lock().unwrap().home_switches.clone();
-                    let home_rows = build_home_switches(&states, &home_ids);
+                    // 首页快捷开关：按配置的 x*y 槽位取实体状态，内容变化才重建模型
+                    let (home_ids, home_n) = {
+                        let cfg = cfg_dev.lock().unwrap();
+                        (cfg.home_switches.clone(), home_slot_count(&cfg))
+                    };
+                    let home_rows = build_home_switches(
+                        &states,
+                        &home_ids[..home_ids.len().min(home_n)],
+                    );
                     let home_sig: String = home_rows
                         .iter()
                         .map(|s| format!("{}|{}|{}|{}\n", s.idx, s.name, s.on, s.ok))
@@ -1671,7 +2080,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     if home_changed {
                         last_home_sig = Some(home_sig);
                     }
-                    let (home_left, home_right) = split_home_columns(home_rows);
 
                     // 告警
                     let mut alarms: Vec<String> = Vec::new();
@@ -1744,6 +2152,17 @@ fn main() -> Result<(), slint::PlatformError> {
                         None => if !ot.is_empty() { format!("室外 {}{}", ot, if oh.is_empty() { String::new() } else { format!("/{}", oh) }) } else { String::new() },
                     };
 
+                    // 时间块小爱音响播放条（没有播放/暂停状态时隐藏）
+                    let now_media = find_clock_media(&states, &areas);
+                    *now_eid_poll.lock().unwrap() = now_media
+                        .as_ref()
+                        .map(|m| m.eid.clone())
+                        .unwrap_or_default();
+                    let (np_show, np_title, np_sub, np_playing) = match &now_media {
+                        Some(m) => (true, m.title.clone(), m.sub.clone(), m.playing),
+                        None => (false, String::new(), String::new(), false),
+                    };
+
                     let status = format!("HA 已连接 · {} 更新", Local::now().format("%H:%M"));
                     let w = wd.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -1754,12 +2173,15 @@ fn main() -> Result<(), slint::PlatformError> {
                                 ui.set_dev_page_height(dev_page_h);
                             }
                             if home_changed {
-                                ui.set_home_switches(ModelRc::new(VecModel::from(home_left)));
-                                ui.set_home_switches_r(ModelRc::new(VecModel::from(home_right)));
+                                ui.set_home_switches(ModelRc::new(VecModel::from(home_rows)));
                             }
                             ui.set_alarm_on(alarm_on);
                             ui.set_alarm_text(alarm_text.as_str().into());
                             ui.set_indoor_text(indoor_text.as_str().into());
+                            ui.set_np_show(np_show);
+                            ui.set_np_title(np_title.as_str().into());
+                            ui.set_np_sub(np_sub.as_str().into());
+                            ui.set_np_playing(np_playing);
                             ui.set_status_text(status.as_str().into());
                             ui.set_status_bad(false);
                             if doorbell_should_switch(doorbell, ui.get_page_monitor_enabled()) {
@@ -1774,6 +2196,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         if let Some(ui) = w.upgrade() {
                             ui.set_status_text("HA 离线".into());
                             ui.set_status_bad(true);
+                            ui.set_np_show(false);
                         }
                     });
                 }
@@ -1989,6 +2412,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = c.lock().unwrap().call("media_player", svc, &eid);
             });
         }
+    });
+
+    // 时间块迷你播放条控制（当前小爱音箱控制实体）
+    let client_np = client.clone();
+    let now_eid_cb = now_eid.clone();
+    let lt = last_touch.clone();
+    ui.on_np_ctl(move |action: i32| {
+        touch_now(&lt);
+        let eid = { now_eid_cb.lock().unwrap().clone() };
+        if eid.is_empty() {
+            return;
+        }
+        let svc = match action {
+            0 => "media_previous_track",
+            1 => "media_play_pause",
+            2 => "media_next_track",
+            _ => return,
+        };
+        let c = client_np.clone();
+        std::thread::spawn(move || {
+            let _ = c.lock().unwrap().call("media_player", svc, &eid);
+        });
     });
 
     // 待办勾选
@@ -2530,6 +2975,54 @@ mod tests {
     }
 
     #[test]
+    fn clock_media_pairs_miot_control_with_dlna_title() {
+        let states = vec![
+            json!({"entity_id":"media_player.xiaomi_speaker_play_control","state":"playing","attributes":{"friendly_name":"Mi AI Speaker Pro Play Control","media_title":"","supported_features":4343357}}),
+            json!({"entity_id":"media_player.living_room_speaker","state":"playing","attributes":{"friendly_name":"小爱音箱","media_title":"风云","media_artist":"","supported_features":508478}}),
+            json!({"entity_id":"media_player.living_tv","state":"playing","attributes":{"friendly_name":"客厅电视","media_title":"轻音乐电台","supported_features":1}}),
+        ];
+        let mut metas: HashMap<String, EntityMeta> = HashMap::new();
+        for eid in [
+            "media_player.xiaomi_speaker_play_control",
+            "media_player.living_room_speaker",
+        ] {
+            metas.insert(
+                eid.to_string(),
+                EntityMeta {
+                    area: "客厅".to_string(),
+                    device_id: "d_speaker".to_string(),
+                    device_name: "小爱音箱".to_string(),
+                    mac: "02:00:00:00:00:01".to_string(),
+                },
+            );
+        }
+        let m = find_clock_media(&states, &metas).unwrap();
+        // 控制走支持暂停的 MIoT 实体，歌名取同一台音箱 DLNA 实体
+        assert_eq!(m.eid.as_str(), "media_player.xiaomi_speaker_play_control");
+        assert_eq!(m.title.as_str(), "风云");
+        assert!(m.playing);
+        assert_eq!(m.sub.as_str(), "播放中");
+
+        // 暂停也显示；全部空闲/不可用/只剩电视时隐藏
+        let mut paused = states.clone();
+        paused[0]["state"] = json!("paused");
+        paused[1]["state"] = json!("paused");
+        let m = find_clock_media(&paused, &metas).unwrap();
+        assert!(!m.playing);
+        assert!(m.sub.contains("已暂停"));
+
+        let mut idle = states.clone();
+        idle[0]["state"] = json!("idle");
+        idle[1]["state"] = json!("idle");
+        assert!(find_clock_media(&idle, &metas).is_none());
+        idle[1]["state"] = json!("unavailable");
+        assert!(find_clock_media(&idle, &metas).is_none());
+
+        let tv_only = vec![json!({"entity_id":"media_player.living_tv","state":"playing","attributes":{"friendly_name":"客厅电视","media_title":"轻音乐电台","supported_features":1}})];
+        assert!(find_clock_media(&tv_only, &HashMap::new()).is_none());
+    }
+
+    #[test]
     fn home_switches_map_slots_and_states() {
         let states = vec![
             json!({"entity_id":"switch.lamp","state":"on","attributes":{"friendly_name":"台灯"}}),
@@ -2559,14 +3052,114 @@ mod tests {
         assert_eq!(rows[3].name.as_str(), "书桌灯");
         assert!(rows[3].ok && !rows[3].on);
         assert!(build_home_switches(&states, &["".to_string(), " ".to_string()]).is_empty());
+    }
 
-        let (left, right) = split_home_columns(rows);
-        assert_eq!(left.len(), 2);
-        assert_eq!(right.len(), 2);
-        assert_eq!(left[0].idx, 0);
-        assert_eq!(left[1].idx, 3);
-        assert_eq!(right[0].idx, 2);
-        assert_eq!(right[1].idx, 4);
+    #[test]
+    fn home_grid_sanitizes_and_counts_slots() {
+        let p = tmp_cfg(
+            "home_grid",
+            Some(r#"{"home_cols":3,"home_rows":4,"home_switches":["a","b","c","d","e","f","g","h"]}"#),
+        );
+        let c = load_cfg(&p);
+        assert_eq!(c.home_cols, 3);
+        assert_eq!(c.home_rows, 4);
+        assert_eq!(home_slot_count(&c), 12);
+        let _ = std::fs::remove_file(&p);
+
+        let p2 = tmp_cfg("home_grid_default", Some(r#"{}"#));
+        let c2 = load_cfg(&p2);
+        assert_eq!((c2.home_cols, c2.home_rows), (2, 4));
+        assert_eq!(home_slot_count(&c2), 8);
+        let p3 = tmp_cfg("home_grid_max", Some(r#"{"home_cols":4,"home_rows":4}"#));
+        let c3 = load_cfg(&p3);
+        assert_eq!(home_slot_count(&c3), 16);
+        let _ = std::fs::remove_file(&p2);
+        let _ = std::fs::remove_file(&p3);
+    }
+
+    #[test]
+    fn countdown_rows_days_repeat_and_order() {
+        use chrono::NaiveDate;
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let items = vec![
+            CountdownItem { name: "过去".into(), date: "2026-12-01".into(), repeat: false },
+            CountdownItem { name: "元旦".into(), date: "2027-01-01".into(), repeat: false },
+            CountdownItem { name: "今天".into(), date: "2026-12-19".into(), repeat: false },
+            CountdownItem { name: "生日".into(), date: "1990-03-05".into(), repeat: true },
+            CountdownItem { name: "坏日期".into(), date: "2026-13-40".into(), repeat: false },
+        ];
+        let rows = build_countdown_rows(&items, today);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].name.as_str(), "今天");
+        assert_eq!(rows[0].remain_text.as_str(), "今天");
+        assert_eq!(rows[0].days, 0);
+        assert_eq!(rows[1].name.as_str(), "元旦");
+        assert_eq!(rows[1].remain_text.as_str(), "还有 13 天");
+        assert_eq!(rows[2].name.as_str(), "生日");
+        assert!(rows[2].date_text.as_str().contains("每年"));
+        assert!(rows[2].days > 0, "重复生日应落到下一个 03-05");
+        assert_eq!(rows[3].name.as_str(), "过去");
+        assert_eq!(rows[3].remain_text.as_str(), "已过 18 天");
+        assert!(rows[3].days < 0);
+    }
+
+    #[test]
+    fn screen_scale_from_xrandr() {
+        let line = "Screen 0: minimum 8 x 8, current 2548 x 1365, maximum 32767 x 32767";
+        assert_eq!(parse_xrandr_current(line), Some((2548, 1365)));
+        assert_eq!(parse_xrandr_current("Screen 0: no resolution here"), None);
+        // 设计基准 1366×768：16:9 屏缩放后逻辑尺寸仍为 1366×768
+        assert!((ui_scale_for(1366, 768) - 1.0).abs() < 1e-6);
+        assert!((ui_scale_for(1920, 1080) - (1920.0 / 1366.0)).abs() < 1e-6);
+        assert!((ui_scale_for(2548, 1365) - (1365.0 / 768.0)).abs() < 1e-6);
+        // 竖屏/窄屏取较小比例，保证逻辑尺寸不小于设计尺寸
+        assert!((ui_scale_for(768, 1366) - (768.0 / 1366.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cfg_weather_region_defaults_and_custom() {
+        let p = tmp_cfg("weather_missing", None);
+        let c = load_cfg(&p);
+        assert_eq!(c.weather_city, "广州");
+        assert!((c.weather_lat - 23.1294).abs() < 1e-6);
+        assert!((c.weather_lon - 113.2644).abs() < 1e-6);
+
+        let p2 = tmp_cfg(
+            "weather_custom",
+            Some(r#"{"weather_city":" 深圳 ","weather_lat":22.5431,"weather_lon":114.0579}"#),
+        );
+        let c2 = load_cfg(&p2);
+        assert_eq!(c2.weather_city, "深圳");
+        assert!((c2.weather_lat - 22.5431).abs() < 1e-6);
+        assert!((c2.weather_lon - 114.0579).abs() < 1e-6);
+
+        let p3 = tmp_cfg(
+            "weather_bad",
+            Some(r#"{"weather_city":"","weather_lat":999,"weather_lon":-999}"#),
+        );
+        let c3 = load_cfg(&p3);
+        assert_eq!(c3.weather_city, "广州");
+        assert!((c3.weather_lat - 23.1294).abs() < 1e-6);
+        assert!((c3.weather_lon - 113.2644).abs() < 1e-6);
+        let _ = std::fs::remove_file(&p2);
+        let _ = std::fs::remove_file(&p3);
+    }
+
+    #[test]
+    fn device_grid_cycles_columns() {
+        let states: Vec<serde_json::Value> = (0..6)
+            .map(|i| {
+                json!({"entity_id": format!("switch.s{i}"), "state": "off",
+                       "attributes": {"friendly_name": format!("S{i}")}})
+            })
+            .collect();
+        let rows = build_devs(&states, &HashMap::new(), &HashSet::new(), &HashSet::new()).0;
+        let cols: Vec<i32> = rows
+            .iter()
+            .filter(|r| r.kind.as_str() != "h")
+            .map(|r| r.col)
+            .collect();
+        assert_eq!(cols, vec![0, 1, 2, 3, 0, 1]);
     }
 
 }

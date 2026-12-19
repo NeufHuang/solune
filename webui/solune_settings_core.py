@@ -2,7 +2,7 @@
 """Solune Settings Core —— 多端通用设置面核心逻辑
 从 fnpack/app/server/mjpeg_ui.py 逐行抽取，逻辑完全不变
 """
-import argparse, base64, glob, json, math, os, random, socket, ssl, struct, subprocess, threading, time, urllib.parse, urllib.request
+import argparse, base64, datetime, glob, json, math, os, random, socket, ssl, struct, subprocess, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # ---------------- 运行期配置路径（导入前由调用方设置 env） ----------------
@@ -22,7 +22,9 @@ ROTATIONS = (0, 90, 180, 270)
 def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
             "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
-            "resolution": "", "home_switches": []}
+            "resolution": "", "home_switches": [], "home_cols": 2, "home_rows": 4,
+            "countdowns": [],
+            "weather_city": "广州", "weather_lat": 23.1294, "weather_lon": 113.2644}
 
 def valid_resolution(s):
     """分辨率字符串必须为空（自动）或 WxH 形式，且尺寸在 xrandr 合理范围内。"""
@@ -72,7 +74,46 @@ def sanitize_cfg(c):
             cfg["resolution"] = r.strip().lower()
         hs = c.get("home_switches")
         if isinstance(hs, list):
-            cfg["home_switches"] = [str(x).strip() for x in hs[:8]]
+            cfg["home_switches"] = [str(x).strip() for x in hs[:16]]
+        try:
+            cols = max(1, min(4, int(c.get("home_cols", 2))))
+        except Exception:
+            cols = 2
+        try:
+            rows = max(1, min(4, int(c.get("home_rows", 4))))
+        except Exception:
+            rows = 4
+        cfg["home_cols"], cfg["home_rows"] = cols, rows
+        cds = c.get("countdowns")
+        if isinstance(cds, list):
+            out_cd = []
+            for it in cds[:12]:
+                if not isinstance(it, dict):
+                    continue
+                name = str(it.get("name", ""))
+                name = "".join(ch for ch in name.strip() if ch >= " " and ord(ch) != 127)[:24].strip()
+                date = str(it.get("date", "")).strip()
+                if not name or len(date) != 10 or date[4] != "-" or date[7] != "-":
+                    continue
+                try:
+                    datetime.date.fromisoformat(date)
+                except Exception:
+                    continue
+                out_cd.append({"name": name, "date": date, "repeat": bool(it.get("repeat", False))})
+            cfg["countdowns"] = out_cd
+        wc = c.get("weather_city")
+        if isinstance(wc, str):
+            wc = "".join(ch for ch in wc.strip() if ch >= " " and ord(ch) != 127)[:24].strip()
+            if wc:
+                cfg["weather_city"] = wc
+        try:
+            lat = float(c.get("weather_lat"))
+            lon = float(c.get("weather_lon"))
+            if math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
+                cfg["weather_lat"] = round(lat, 4)
+                cfg["weather_lon"] = round(lon, 4)
+        except Exception:
+            pass
         cfg["auto_brightness"] = bool(c.get("auto_brightness", False))
     if not any(cfg["pages"].values()):
         cfg["pages"]["info"] = True  # 全关兜底，避免黑屏

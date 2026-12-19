@@ -13,7 +13,7 @@
   - `solagent` 默认只统计物理网卡（无物理网卡时回退全部非 lo 接口）；部分 amdgpu 的 `gpu_busy_percent` 读数失真，可设 `SOLAGENT_NO_GPU=1` 关闭 GPU 采集。
 
 ## 功能
-- **信息页**：大时钟、天气（温度/体感/风/日出日落、空气质量 AQI/PM2.5、逐小时、未来几天、本周日历条）、**农历/节气/节日**、**室内外温湿度对照**、今日日程/待办摘要；背景随日出日落做**昼夜主题渐变**。
+- **信息页**：大时钟、天气（温度/体感/风/日出日落、空气质量 AQI/PM2.5、逐小时、未来几天、本周日历条）、**农历/节日/二十四节气**（农历节日如春节/端午/中秋/除夕，公历节日如元旦/劳动节/国庆节）、**倒数日**（多个日期、可选每年循环）、**室内外温湿度对照**、今日日程/待办摘要；时间块下方在有小爱音响播放/暂停状态时显示迷你播放条（上一首 / 播放暂停 / 下一首），无播放状态时隐藏；背景随日出日落做**昼夜主题渐变**。天气地区在设置页「天气」页签选择（配置 `weather_city`/`weather_lat`/`weather_lon`，1–4 秒热生效），地区名显示在天气卡顶部。首页「设备控制」区的开关网格在设置页「页面编排」页签的「首页快捷开关」分块里按 列数 × 行数 配置（1–4 列 × 1–4 行，最多 16 个开关，配置字段 `home_cols`/`home_rows`/`home_switches`）。倒数日配置在 `solune.json` 的 `countdowns` 数组（`name`/`date`/`repeat`）。
 - **告警与门铃**：HA 中 `binary_sensor`（水浸/门磁/烟雾/燃气/窗磁等 device_class）触发时信息页顶部弹**红色告警横幅**（点进监控）；`event` 门铃触发自动切到监控页。
 - **设备页**：按 HA 实体域自动生成卡片（light/switch/fan/cover/media_player/humidifier/input_boolean 等）；**按房间(area)分组**、支持**常用置顶**；**灯/空调行内滑条**（亮度 0–100%、空调 16–30°C），其余触摸开关。
 - **资源页**：多机 CPU/内存/磁盘/负载/温度/电池 + **网速 / GPU / 温度**；CPU/内存/磁盘各自超 90% 时数字变红。
@@ -30,7 +30,7 @@
   - 资源：按 hosts 行 scheme 分发——`http(s)://` 自写 solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）。
   - 资源轮询：资源页可见时每 5 秒刷新，隐藏时降到 30 秒；切回资源页立即刷新。SSH 取数默认用 ControlMaster 复用连接，并为单次探测设置硬超时。
   - 配置热加载：`refresh_token` / hosts 文件 mtime 变化即自动重读，无需重启。
-- 运行环境：`Xorg + openbox + unclutter`，`WINIT_X11_SCALE_FACTOR=1`，systemd 服务 `solune-kiosk`。
+- 运行环境：`Xorg + openbox + unclutter`，systemd 服务 `solune-kiosk`。看板以 1366×768 为逻辑设计基准，启动时按 `xrandr` 当前屏幕分辨率自动设置 `WINIT_X11_SCALE_FACTOR`（如 2548×1365 约 1.777×），分辨率/旋转变化后自动按新尺寸重启；需固定缩放时设 `SOLUNE_SCALE=<倍数>`。
 - 多端设置面：`webui/` 独立跨平台设置面（从 fnOS 内嵌页抽取，支持桌面版部署）。
 
 ## 构建（必须在目标环境的 Docker 内编译，避免 glibc 版本不兼容）
@@ -73,7 +73,7 @@ systemctl restart solune-kiosk
   - `~/.config/kiosk_hidden`：设备页隐藏清单，每行一个 `entity_id`（`#` 注释）；另：`unavailable`/`unknown` 的实体默认不进设备页。
   - `~/.config/kiosk_quickacts`：生活页一键按钮，每行 `名称|domain|service|entity`，如 `回家|scene|turn_on|scene.home`。
   - `~/.config/kiosk_notes`：留言板纯文本（屏上只读，手机/ssh 编辑）。
-- 环境变量覆盖：`SOLUNE_TOKEN_FILE`、`SOLUNE_HOSTS_FILE`、`SOLUNE_FAVORITES_FILE`、`SOLUNE_HIDDEN_FILE`、`SOLUNE_QUICKACTS_FILE`、`SOLUNE_NOTES_FILE`；调试可用 `SOLUNE_START_PAGE=N` 指定启动页。
+- 环境变量覆盖：`SOLUNE_TOKEN_FILE`、`SOLUNE_HOSTS_FILE`、`SOLUNE_FAVORITES_FILE`、`SOLUNE_HIDDEN_FILE`、`SOLUNE_QUICKACTS_FILE`、`SOLUNE_NOTES_FILE`；调试可用 `SOLUNE_START_PAGE=N` 指定启动页，`SOLUNE_SCALE=<倍数>` 固定界面缩放（不再随屏幕自动缩放）。
 - 资源监控各机安装：
   - 自写 solagent（默认）：`bash agent/install_solagent.sh`（本机）或 `bash agent/install_solagent.sh user@host`（远端；容器编译 rustc 单文件 + systemd `solagent.service`，监听 61210）；
   - Beszel 官方：`beszel-agent -l 45676 -k "$(cat 公钥)"` + systemd，看板侧配 `beszel+ssh://IP:45676` 并放私钥。
