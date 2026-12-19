@@ -6,8 +6,6 @@ FNPACK="${FNPACK:-}"
 if [ -z "$FNPACK" ]; then
   if command -v fnpack >/dev/null 2>&1; then
     FNPACK="$(command -v fnpack)"
-  elif [ -x /usr/local/bin/fnpack ]; then
-    FNPACK=/usr/local/bin/fnpack
   else
     echo "fnpack not found: 请把 fnpack 加入 PATH 或设置 FNPACK=/path/to/fnpack" >&2
     exit 1

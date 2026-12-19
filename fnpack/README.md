@@ -9,8 +9,8 @@
 单一实例、单块屏；网页只是镜像 + 输入回灌，完全不用 VNC / x11vnc / Xvfb / websockify。
 
 ## 依赖（fnOS 基本自带）
-- `Xorg` `xinit` `openbox` `xdotool` `scrot` `python3`（这台都已具备）
-- `ffmpeg` 的 x11grab 在这台 fnOS 未编译，故抓帧改用 `scrot`（JPG，~30ms/帧）
+- `Xorg` `xinit` `openbox` `xdotool` `scrot` `python3`
+- `ffmpeg` 的 x11grab 在部分 fnOS 镜像未编译，抓帧改用 `scrot`（JPG，~30ms/帧）
 - 安装时 `cmd/install_init` 对缺失项 `apt-get install`（失败不阻断）
 
 ## 运行（run-as: root）
