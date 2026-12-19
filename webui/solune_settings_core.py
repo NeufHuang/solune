@@ -248,14 +248,22 @@ def _ws_ha_call(types):
             if not chunk:
                 raise RuntimeError("ws handshake failed: connection closed")
             resp += chunk
-        if not resp.startswith(b"HTTP/1.1 101 "):
-            first_line = resp.split(b"\r\n")[0].decode(errors="replace")
+        head, _, leftover = resp.partition(b"\r\n\r\n")
+        if not head.startswith(b"HTTP/1.1 101 "):
+            first_line = head.split(b"\r\n")[0].decode(errors="replace")
             raise RuntimeError(f"ws handshake failed: {first_line}")
+        # 响应头之后可能已经跟着第一帧（HA 的 auth_required），保留给帧读取用
+        pending = bytearray(leftover)
         
         def _recv_exact(n):
             """精确读满 n 字节（TCP recv 不保证一次到齐）"""
             buf = b""
             while len(buf) < n:
+                if pending:
+                    take = min(n - len(buf), len(pending))
+                    buf += bytes(pending[:take])
+                    del pending[:take]
+                    continue
                 chunk = sock.recv(n - len(buf))
                 if not chunk:
                     raise RuntimeError("ws connection closed mid-frame")
