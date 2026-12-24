@@ -25,6 +25,7 @@ def default_cfg():
     return {"pages": {k: True for k in PAGE_KEYS}, "rotate_seconds": 0, "refresh_seconds": 4,
             "rotation": 0, "brightness": 0, "auto_brightness": False, "screen_timeout": 0,
             "resolution": "", "home_switches": [], "home_cols": 2, "home_rows": 4,
+            "screen": "",
             "info_panel": "switches", "info_panel_interval": 10,
             "photo_dir": "", "photo_interval": 15,
             "indoor_temp_entity": "", "indoor_humidity_entity": "",
@@ -44,6 +45,22 @@ def valid_resolution(s):
         return False
     w, h = int(parts[0]), int(parts[1])
     return 1 <= w <= 16384 and 1 <= h <= 16384
+
+def valid_screen(s):
+    """首选屏幕标识：空（自动）或 DRM 连接器名（`接口-序号`）。与 Rust valid_screen 同口径。"""
+    if not isinstance(s, str):
+        return False
+    s = s.strip()
+    if s == "":
+        return True
+    if len(s) > 32 or "-" not in s:
+        return False
+    name, _, idx = s.rpartition("-")
+    if not name or not idx:
+        return False
+    if not all((c.isascii() and (c.isalnum() or c == "-")) for c in name):
+        return False
+    return all(c.isascii() and c.isdigit() for c in idx)
 
 def clean_ha_url(v):
     """HA 地址：trim、去尾部斜杠、仅允许 http(s)，非法回退默认地址。"""
@@ -91,6 +108,9 @@ def sanitize_cfg(c):
         r = c.get("resolution", "")
         if isinstance(r, str) and valid_resolution(r):
             cfg["resolution"] = r.strip().lower()
+        scr = c.get("screen", "")
+        if isinstance(scr, str) and valid_screen(scr):
+            cfg["screen"] = scr.strip()
         hs = c.get("home_switches")
         if isinstance(hs, list):
             cfg["home_switches"] = [str(x).strip() for x in hs[:16]]

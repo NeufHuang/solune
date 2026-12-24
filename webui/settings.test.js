@@ -259,5 +259,18 @@ t('sanitizeCountdowns 过滤空名/坏日期并保留每年标记', () => {
   ]);
 });
 
+t('validScreen 接受连接器名/自动，拒绝空格与无序号', () => {
+  assert.strictEqual(S.validScreen(''), true);
+  assert.strictEqual(S.validScreen('eDP-1'), true);
+  assert.strictEqual(S.validScreen('HDMI-A-1'), true);
+  assert.strictEqual(S.validScreen('DP-2'), true);
+  assert.strictEqual(S.validScreen('eDP 1'), false);
+  assert.strictEqual(S.validScreen('eDP1'), false);
+  assert.strictEqual(S.validScreen('-1'), false);
+  assert.strictEqual(S.validScreen('eDP-'), false);
+  assert.strictEqual(S.validScreen('a"b-1'), false);
+  assert.strictEqual(S.validScreen('x'.repeat(40)), false);
+});
+
 console.log(`== settings.js test: pass=${pass} fail=${fail} ==`);
 process.exit(fail === 0 ? 0 : 1);

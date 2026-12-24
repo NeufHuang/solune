@@ -225,6 +225,13 @@ input[type=range]{flex:1}
 
   <section id="t-screen" class="tabpane" hidden>
    <div class="pane"><h3>屏幕</h3>
+    <label class="row">首选屏幕
+     <select id="screen">
+      <option value="">自动（优先内置）</option>
+     </select>
+     <span id="screenNow" class="sub" style="margin:0"></span>
+    </label>
+    <div class="sub" style="margin:-4px 0 8px">内置与外接同时连接时指定输出到哪块屏；只接一块屏时保持“自动”即可。</div>
     <label class="row">分辨率
      <select id="resolution">
       <option value="">自动（推荐）</option>
@@ -607,6 +614,30 @@ input[type=range]{flex:1}
         stEl.value = stv;
         if (stEl.value !== stv) stEl.value = '0';
       }
+      var screenEl = document.getElementById('screen');
+      if (screenEl){
+        var screens = (d.display && d.display.screens) || [];
+        var curScreen = (d.display && d.display.screen) || '';
+        screenEl.innerHTML = '';
+        var sAuto = document.createElement('option'); sAuto.value = ''; sAuto.textContent = '自动（优先内置）';
+        screenEl.appendChild(sAuto);
+        screens.forEach(function(s){
+          var op = document.createElement('option'); op.value = s.id;
+          var t = s.name || s.id;
+          if (s.native) t += '（' + s.native.replace('x', ' × ') + '）';
+          if (s.id === curScreen) t += ' · 当前';
+          op.textContent = t; screenEl.appendChild(op);
+        });
+        var wantScreen = c.screen || '';
+        if (wantScreen){
+          var sfound = false;
+          for (var si = 0; si < screenEl.options.length; si++){ if (screenEl.options[si].value === wantScreen){ sfound = true; break; } }
+          if (!sfound){ var opS = document.createElement('option'); opS.value = wantScreen; opS.textContent = wantScreen + '（当前设置，未连接）'; screenEl.appendChild(opS); }
+        }
+        screenEl.value = wantScreen;
+        var snEl = document.getElementById('screenNow');
+        if (snEl) snEl.textContent = (screens.length > 1 && curScreen) ? ('已接 ' + screens.length + ' 块屏') : '';
+      }
       var resEl = document.getElementById('resolution');
       if (resEl){
         var modes = (d.display && d.display.modes) || [];
@@ -795,6 +826,7 @@ input[type=range]{flex:1}
                            auto_brightness: !!document.getElementById('auto_brightness').checked,
                            screen_timeout: parseInt(document.getElementById('screen_timeout').value, 10) || 0,
                            resolution: document.getElementById('resolution').value || '',
+                           screen: S.validScreen((document.getElementById('screen') || {}).value || '') ? ((document.getElementById('screen') || {}).value || '').trim() : '',
                            weather_city: wcName, weather_lat: wcLat, weather_lon: wcLon,
                            home_cols: homeCols, home_rows: homeRows,
                            ha_url: ((document.getElementById('haUrl') || {}).value || '').trim(),

@@ -643,9 +643,21 @@ class Handler(core.SettingsHandler):
             pass
 
     def config_extra(self):
-        """GET /api/config 的平台附加字段：实体屏当前背光百分比 / 模式列表"""
+        """GET /api/config 的平台附加字段：实体屏当前背光 / 模式列表 / 可用屏幕（KMS）"""
+        if KMS:
+            st = kms_status()
+            cur = st.get("resolution") or ""
+            modes = list(st.get("modes") or [])
+            return {"display": {
+                "brightness": backlight_pct(),
+                "resolution": cur,
+                "modes": modes,
+                "screen": st.get("screen") or "",
+                "screens": st.get("screens") or [],
+            }}
         cur, modes = display_modes()
-        return {"display": {"brightness": backlight_pct(), "resolution": cur, "modes": modes}}
+        return {"display": {"brightness": backlight_pct(), "resolution": cur,
+                            "modes": modes, "screen": "", "screens": []}}
 
     def screen_off(self):
         """关闭实体屏；轻触屏幕或点击预览即可唤醒"""

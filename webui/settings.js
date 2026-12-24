@@ -164,6 +164,18 @@
     if (kind === 'beszel_ssh') return 'beszel+ssh://' + bare;
     return bare; // agent：http(s):// 原样（beszel+http 旧前缀被规范化）
   }
+  // 首选屏幕：空（自动）或 DRM 连接器名 `接口-序号`（与 Rust/Python 同口径）
+  function validScreen(s) {
+    s = (s == null ? '' : String(s)).trim();
+    if (s === '') return true;
+    if (s.length > 32 || s.indexOf('-') < 0) return false;
+    var i = s.lastIndexOf('-');
+    var name = s.slice(0, i), idx = s.slice(i + 1);
+    if (!name || !idx) return false;
+    if (!/^[A-Za-z0-9-]+$/.test(name)) return false;
+    return /^[0-9]+$/.test(idx);
+  }
+
   function validHostUrl(u) {
     if (typeof u !== 'string') return false;
     if (!(u.indexOf('http://') === 0 || u.indexOf('https://') === 0 ||
@@ -262,6 +274,7 @@
     initEntState: initEntState,
     collectLists: collectLists,
     validateHost: validateHost,
+    validScreen: validScreen,
     sanitizeHosts: sanitizeHosts,
     hostsToText: hostsToText,
     textToHosts: textToHosts,

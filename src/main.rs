@@ -2,6 +2,8 @@ slint::include_modules!();
 
 mod lunar;
 mod resmon;
+#[cfg_attr(not(feature = "kms"), allow(dead_code))]
+mod dispsel;
 #[cfg(feature = "kms")]
 mod kms;
 
@@ -146,6 +148,7 @@ struct SoluneCfg {
     auto_brightness: bool,
     screen_timeout: i64,
     resolution: String,
+    screen: String,
     indoor_temp_entity: String,
     indoor_humidity_entity: String,
     ha_url: String,
@@ -172,6 +175,7 @@ impl Default for SoluneCfg {
             auto_brightness: false,
             screen_timeout: 0,
             resolution: String::new(),
+            screen: String::new(),
             indoor_temp_entity: String::new(),
             indoor_humidity_entity: String::new(),
             ha_url: default_ha_url(),
@@ -194,6 +198,24 @@ fn valid_resolution(s: &str) -> bool {
         (Ok(w), Ok(h)) => (1..=16384).contains(&w) && (1..=16384).contains(&h),
         _ => false,
     }
+}
+
+/// 首选屏幕标识：为空（自动）或 DRM 连接器名（`接口-序号`，如 `eDP-1`/`HDMI-A-1`）。
+/// 仅允许 ASCII 字母数字与连字符，且形如 `名字-序号`，防止 JSON 注入与非法值。
+fn valid_screen(s: &str) -> bool {
+    if s.is_empty() {
+        return true;
+    }
+    if s.len() > 32 {
+        return false;
+    }
+    let Some((name, idx)) = s.rsplit_once('-') else {
+        return false;
+    };
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !idx.is_empty()
+        && idx.chars().all(|c| c.is_ascii_digit())
 }
 
 impl SoluneCfg {
@@ -240,6 +262,10 @@ impl SoluneCfg {
         self.resolution = self.resolution.trim().to_ascii_lowercase();
         if !valid_resolution(&self.resolution) {
             self.resolution.clear();
+        }
+        self.screen = self.screen.trim().to_string();
+        if !valid_screen(&self.screen) {
+            self.screen.clear();
         }
         self.indoor_temp_entity = clean_sensor_entity(&self.indoor_temp_entity);
         self.indoor_humidity_entity = clean_sensor_entity(&self.indoor_humidity_entity);
@@ -2173,6 +2199,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Err(e) = crate::kms::init(
             c0.rotation,
             &c0.resolution,
+            &c0.screen,
             c0.brightness,
             c0.screen_timeout,
         ) {
@@ -2277,6 +2304,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         let _ = crate::kms::apply_config(
                             c.rotation,
                             &c.resolution,
+                            &c.screen,
                             c.brightness,
                             c.auto_brightness,
                             c.screen_timeout,
@@ -3538,6 +3566,34 @@ mod tests {
         assert_eq!(c.brightness, 0);
         assert_eq!(c.screen_timeout, 86_400);
         assert_eq!(c.resolution, "");
+    }
+
+    #[test]
+    fn valid_screen_accepts_connector_ids_and_rejects_junk() {
+        assert!(valid_screen(""));            // 自动
+        assert!(valid_screen("eDP-1"));
+        assert!(valid_screen("HDMI-A-1"));
+        assert!(valid_screen("DP-2"));
+        assert!(valid_screen("VGA-1"));
+        assert!(!valid_screen("eDP 1"));      // 空格
+        assert!(!valid_screen("eDP1"));       // 无连字符
+        assert!(!valid_screen("-1"));         // 无接口名
+        assert!(!valid_screen("eDP-"));       // 无序号
+        assert!(!valid_screen("a\"b-1"));     // 引号（JSON 注入）
+        assert!(!valid_screen(&"x".repeat(40))); // 过长
+    }
+
+    #[test]
+    fn cfg_screen_field_sanitize() {
+        let mut c = SoluneCfg::default();
+        c.screen = " HDMI-A-1 ".into();
+        assert_eq!(c.sanitize().screen, "HDMI-A-1");
+        let mut c = SoluneCfg::default();
+        c.screen = "bogus no dash".into();
+        assert_eq!(c.sanitize().screen, "");
+        let mut c = SoluneCfg::default();
+        c.screen = "eDP-1".into();
+        assert_eq!(c.sanitize().screen, "eDP-1");
     }
 
     #[test]

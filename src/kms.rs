@@ -87,6 +87,12 @@ struct Shared {
     chosen_resolution: String,
     /// 配置 `resolution` 留空（自动）时对应的模式，初始化时记录
     auto_resolution: String,
+    /// 本卡所有 connected 屏幕（供设置页「首选屏幕」下拉）
+    screens: Vec<crate::dispsel::Screen>,
+    /// 实际选中的屏幕 id（status 里回显，并标 current）
+    chosen_screen: String,
+    /// 配置请求的首选屏幕（空=自动）；apply_config 比对它决定是否 re-exec
+    requested_screen: String,
     phys_w: u32,
     phys_h: u32,
     logical_w: u32,
@@ -166,6 +172,10 @@ struct DrmCtx {
     front: usize,
     modes: Vec<String>,
     auto_res: String,
+    /// 本卡所有 connected 屏幕（供设置页「首选屏幕」下拉）
+    screens: Vec<crate::dispsel::Screen>,
+    /// 实际选中的屏幕 id
+    chosen_screen: String,
 }
 
 impl DrmCtx {
@@ -1130,8 +1140,9 @@ fn execute_ipc(cmd: &str, shared: &Shared, proxy: &Proxy) -> String {
                 .map(|m| format!("\"{m}\""))
                 .collect::<Vec<_>>()
                 .join(",");
+            let screens_json = crate::dispsel::screens_json(&shared.screens, &shared.chosen_screen);
             format!(
-                "{{\"ok\":true,\"w\":{},\"h\":{},\"frame_w\":{},\"frame_h\":{},\"rotation\":{},\"brightness\":{},\"screen_off\":{},\"resolution\":\"{}\",\"modes\":[{}]}}",
+                "{{\"ok\":true,\"w\":{},\"h\":{},\"frame_w\":{},\"frame_h\":{},\"rotation\":{},\"brightness\":{},\"screen_off\":{},\"resolution\":\"{}\",\"modes\":[{}],\"screen\":{},\"screens\":{}}}",
                 shared.phys_w,
                 shared.phys_h,
                 shared.logical_w,
@@ -1140,7 +1151,9 @@ fn execute_ipc(cmd: &str, shared: &Shared, proxy: &Proxy) -> String {
                 shared.brightness.load(Ordering::Relaxed),
                 shared.screen_off.load(Ordering::Relaxed),
                 shared.chosen_resolution,
-                mode_list
+                mode_list,
+                crate::dispsel::json_str(&shared.chosen_screen),
+                screens_json
             )
         }
         "quit" => {
@@ -1275,7 +1288,7 @@ fn parse_res(s: &str) -> Option<(u16, u16)> {
     Some((w, h))
 }
 
-fn open_drm(want_res: &str) -> Result<DrmCtx, String> {
+fn open_drm(want_res: &str, want_screen: &str) -> Result<DrmCtx, String> {
     let mut candidates = Vec::new();
     if let Ok(rd) = std::fs::read_dir("/dev/dri") {
         for e in rd.flatten() {
@@ -1290,17 +1303,17 @@ fn open_drm(want_res: &str) -> Result<DrmCtx, String> {
     candidates.sort();
     let mut last_err = String::from("未找到 /dev/dri/card* 显示设备");
     for path in candidates {
-        match setup_card(&path, want_res) {
+        match setup_card(&path, want_res, want_screen) {
             Ok(ctx) => return Ok(ctx),
             Err(e) => last_err = format!("{}: {}", path.display(), e),
         }
     }
     Err(format!(
-        "无法初始化 KMS 显示输出（{last_err}）。请确认应用已加入 video/input 组且内置屏未被其他显示服务占用"
+        "无法初始化 KMS 显示输出（{last_err}）。请确认应用已加入 video/input 组且所接显示屏未被其他显示服务占用"
     ))
 }
 
-fn setup_card(path: &Path, want_res: &str) -> Result<DrmCtx, String> {
+fn setup_card(path: &Path, want_res: &str, want_screen: &str) -> Result<DrmCtx, String> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -1317,8 +1330,15 @@ fn setup_card(path: &Path, want_res: &str) -> Result<DrmCtx, String> {
     let handles = card
         .resource_handles()
         .map_err(|e| format!("读取资源失败: {e}"))?;
-    let mut last = String::from("没有 connected 且带模式的输出");
     let want = parse_res(want_res);
+
+    // 1) 枚举本卡所有 connected 且带模式的输出（供「首选屏幕」下拉 + 选择）
+    struct Cand {
+        ch: connector::Handle,
+        info: crate::dispsel::Screen,
+        modes: Vec<drm::control::Mode>,
+    }
+    let mut cands: Vec<Cand> = Vec::new();
     for &ch in &handles.connectors {
         let conn = match card.get_connector(ch, false) {
             Ok(c) => c,
@@ -1327,6 +1347,52 @@ fn setup_card(path: &Path, want_res: &str) -> Result<DrmCtx, String> {
         if conn.state() != connector::State::Connected || conn.modes().is_empty() {
             continue;
         }
+        let modes = conn.modes().to_vec();
+        let iface = conn.interface().as_str();
+        let built_in = crate::dispsel::is_built_in_iface(iface);
+        let id = crate::dispsel::screen_id(iface, conn.interface_id());
+        let native = modes
+            .iter()
+            .copied()
+            .find(|m| m.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED))
+            .or_else(|| modes.first().copied())
+            .map(|m| format!("{}x{}", m.size().0, m.size().1))
+            .unwrap_or_default();
+        let name = crate::dispsel::screen_label(built_in, &id);
+        cands.push(Cand {
+            ch,
+            info: crate::dispsel::Screen {
+                id,
+                name,
+                native,
+                built_in,
+            },
+            modes,
+        });
+    }
+    if cands.is_empty() {
+        return Err("没有 connected 且带模式的输出".into());
+    }
+    let all_screens: Vec<crate::dispsel::Screen> =
+        cands.iter().map(|c| c.info.clone()).collect();
+    let pairs: Vec<(bool, &str)> = cands
+        .iter()
+        .map(|c| (c.info.built_in, c.info.id.as_str()))
+        .collect();
+    let order = crate::dispsel::pick_order(&pairs, want_screen);
+    if order.is_empty() {
+        return Err(format!("首选屏幕 {want_screen} 未找到或未连接"));
+    }
+
+    // 2) 按顺序尝试，直到某个输出的 set_crtc 成功（保留失败回退，且不泄漏已建资源）
+    let mut last = String::from("没有可用 CRTC");
+    for &i in &order {
+        let c = &cands[i];
+        let modes = &c.modes;
+        let conn = match card.get_connector(c.ch, false) {
+            Ok(x) => x,
+            Err(_) => continue,
+        };
         let mut crtc_h = None;
         if let Some(eh) = conn.current_encoder() {
             if let Ok(enc) = card.get_encoder(eh) {
@@ -1341,14 +1407,13 @@ fn setup_card(path: &Path, want_res: &str) -> Result<DrmCtx, String> {
             continue;
         };
         let crtc_info = match card.get_crtc(crtc_h) {
-            Ok(c) => c,
+            Ok(ci) => ci,
             Err(e) => {
                 last = format!("读取 CRTC 失败: {e}");
                 continue;
             }
         };
-        let modes = conn.modes().to_vec();
-        // 「自动」分辨率的候选顺序：当前 CRTC 模式 → preferred → 第一个
+        // 「自动」分辨率候选：当前 CRTC 模式 → preferred → 第一个
         let auto_mode = crtc_info
             .mode()
             .filter(|cm| modes.iter().any(|m| m.size() == cm.size()))
@@ -1359,44 +1424,74 @@ fn setup_card(path: &Path, want_res: &str) -> Result<DrmCtx, String> {
                     .find(|m| m.mode_type().contains(drm::control::ModeTypeFlags::PREFERRED))
             })
             .or_else(|| modes.first().copied());
-        let mode = want
+        let Some(mode) = want
             .and_then(|sz| modes.iter().copied().find(|m| m.size() == sz))
-            .or(auto_mode);
-        let Some(mode) = mode else {
+            .or(auto_mode)
+        else {
             last = "没有可用显示模式".into();
             continue;
         };
+        let auto_res = auto_mode
+            .map(|m| format!("{}x{}", m.size().0, m.size().1))
+            .unwrap_or_default();
         let (w, h) = (mode.size().0 as u32, mode.size().1 as u32);
-        let dumb0 = card
-            .create_dumb_buffer((w, h), CARD_MODE, 32)
-            .map_err(|e| format!("创建 dumb buffer 失败: {e}"))?;
-        let fb0 = card
-            .add_framebuffer(&dumb0, 24, 32)
-            .map_err(|e| format!("创建 framebuffer 失败: {e}"))?;
-        let dumb1 = card
-            .create_dumb_buffer((w, h), CARD_MODE, 32)
-            .map_err(|e| format!("创建 dumb buffer 失败: {e}"))?;
-        let fb1 = card
-            .add_framebuffer(&dumb1, 24, 32)
-            .map_err(|e| format!("创建 framebuffer 失败: {e}"))?;
+        let dumb0 = match card.create_dumb_buffer((w, h), CARD_MODE, 32) {
+            Ok(d) => d,
+            Err(e) => {
+                last = format!("创建 dumb buffer 失败: {e}");
+                continue;
+            }
+        };
+        let dumb1 = match card.create_dumb_buffer((w, h), CARD_MODE, 32) {
+            Ok(d) => d,
+            Err(e) => {
+                let _ = card.destroy_dumb_buffer(dumb0);
+                last = format!("创建 dumb buffer 失败: {e}");
+                continue;
+            }
+        };
+        let fb0 = match card.add_framebuffer(&dumb0, 24, 32) {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = card.destroy_dumb_buffer(dumb0);
+                let _ = card.destroy_dumb_buffer(dumb1);
+                last = format!("创建 framebuffer 失败: {e}");
+                continue;
+            }
+        };
+        let fb1 = match card.add_framebuffer(&dumb1, 24, 32) {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = card.destroy_framebuffer(fb0);
+                let _ = card.destroy_dumb_buffer(dumb0);
+                let _ = card.destroy_dumb_buffer(dumb1);
+                last = format!("创建 framebuffer 失败: {e}");
+                continue;
+            }
+        };
         let orig_fb = crtc_info.framebuffer();
         let orig_mode = crtc_info.mode();
         let orig_pos = crtc_info.position();
-        card.set_crtc(crtc_h, Some(fb0), (0, 0), &[ch], Some(mode))
-            .map_err(|e| format!("设置显示模式失败（屏幕可能被其他显示服务占用）: {e}"))?;
+        if let Err(e) = card.set_crtc(crtc_h, Some(fb0), (0, 0), &[c.ch], Some(mode)) {
+            let _ = card.destroy_framebuffer(fb0);
+            let _ = card.destroy_framebuffer(fb1);
+            let _ = card.destroy_dumb_buffer(dumb0);
+            let _ = card.destroy_dumb_buffer(dumb1);
+            last = format!("设置显示模式失败（屏幕可能被其他显示服务占用）: {e}");
+            continue;
+        }
 
-        // 去重后的模式列表（"WxH"）
         let mut mode_names: Vec<String> = Vec::new();
-        for m in &modes {
-            let name = format!("{}x{}", m.size().0, m.size().1);
-            if !mode_names.contains(&name) {
-                mode_names.push(name);
+        for m in modes {
+            let nm = format!("{}x{}", m.size().0, m.size().1);
+            if !mode_names.contains(&nm) {
+                mode_names.push(nm);
             }
         }
         return Ok(DrmCtx {
             card,
             crtc: crtc_h,
-            connector: ch,
+            connector: c.ch,
             fbs: [fb0, fb1],
             dumb: [Some(dumb0), Some(dumb1)],
             phys_w: w,
@@ -1407,9 +1502,9 @@ fn setup_card(path: &Path, want_res: &str) -> Result<DrmCtx, String> {
             orig_pos,
             front: 0,
             modes: mode_names,
-            auto_res: auto_mode
-                .map(|m| format!("{}x{}", m.size().0, m.size().1))
-                .unwrap_or_default(),
+            auto_res,
+            screens: all_screens,
+            chosen_screen: c.info.id.clone(),
         });
     }
     Err(last)
@@ -1428,15 +1523,19 @@ pub fn is_kms_mode() -> bool {
 pub fn init(
     rotation: u32,
     resolution: &str,
+    screen: &str,
     brightness: i32,
     screen_timeout: i64,
 ) -> Result<(), String> {
     let rotation = normalize_rotation(rotation);
     let want_res = resolution.trim().to_ascii_lowercase();
-    let drm = open_drm(&want_res)?;
+    let want_screen = screen.trim().to_string();
+    let drm = open_drm(&want_res, &want_screen)?;
     let chosen_resolution = format!("{}x{}", drm.phys_w, drm.phys_h);
     let modes: Vec<String> = drm.modes.clone();
     let auto_resolution = drm.auto_res.clone();
+    let screens = drm.screens.clone();
+    let chosen_screen = drm.chosen_screen.clone();
     let (phys_w, phys_h) = (drm.phys_w, drm.phys_h);
     let (logical_w, logical_h) = if rotation == 90 || rotation == 270 {
         (phys_h, phys_w)
@@ -1473,6 +1572,9 @@ pub fn init(
         allowed_modes: Mutex::new(modes),
         chosen_resolution,
         auto_resolution,
+        screens,
+        chosen_screen: chosen_screen.clone(),
+        requested_screen: want_screen.clone(),
         phys_w,
         phys_h,
         logical_w,
@@ -1498,8 +1600,8 @@ pub fn init(
         });
     });
     eprintln!(
-        "solune: KMS {}x{} rotation={} logical={}x{} scale={:.3}",
-        phys_w, phys_h, rotation, logical_w, logical_h, scale
+        "solune: KMS {}x{} screen={} rotation={} logical={}x{} scale={:.3}",
+        phys_w, phys_h, chosen_screen, rotation, logical_w, logical_h, scale
     );
     let platform = KmsPlatform {
         shared,
@@ -1519,6 +1621,7 @@ pub fn scale() -> f64 {
 pub fn apply_config(
     rotation: u32,
     resolution: &str,
+    screen: &str,
     brightness: i32,
     auto_brightness: bool,
     screen_timeout: i64,
@@ -1551,7 +1654,9 @@ pub fn apply_config(
     };
     let changed_rot = rotation != sh.rotation.load(Ordering::Relaxed);
     let changed_res = mode_ok && target_res != sh.chosen_resolution;
-    if changed_rot || changed_res {
+    // 首选屏幕变化（含自动↔指定）需重新初始化 KMS，re-exec 后按新屏幕接管
+    let changed_screen = screen.trim() != sh.requested_screen;
+    if changed_rot || changed_res || changed_screen {
         if RESTART_PAGE.load(Ordering::SeqCst) < 0 {
             RESTART_PAGE.store(page, Ordering::SeqCst);
             let _ = slint::quit_event_loop();
