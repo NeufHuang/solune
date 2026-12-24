@@ -239,7 +239,7 @@ def save_token(tok):
 
 # ---------------- 资源监控主机（与 Rust load_hosts 的 `名称|URL` 行格式一致） ----------------
 # URL 两种数据源（Glances 支持已移除，2026-12-18）：
-#   http(s)://（或旧写法 beszel+http://） → 自写 solagent，GET / 即回 beszel info JSON
+#   http(s)://（或旧写法 beszel+http://） → 轻量 Agent solagent，GET / 即回 beszel info JSON
 #   beszel+ssh://host:port               → beszel 官方 agent，ssh 直拉
 HOST_PREFIXES = ("http://", "https://", "beszel+http://", "beszel+ssh://")
 
@@ -339,7 +339,7 @@ def probe_host(url):
             if out.returncode != 0:
                 return {"ok": True, "online": False}
             return _info_row(json.loads(out.stdout.decode("utf-8", "replace")))
-        # 自写 solagent（含旧 beszel+http:// 前缀）：GET 根路径即回 beszel JSON
+        # 轻量 Agent solagent（含旧 beszel+http:// 前缀）：GET 根路径即回 beszel JSON
         http_url = url[len("beszel+"):] if url.startswith("beszel+") else url
         req = urllib.request.Request(http_url)
         with urllib.request.urlopen(req, timeout=4) as r:

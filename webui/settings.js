@@ -144,7 +144,7 @@
 
   // ---- 资源监控主机（与后端 mjpeg_ui.py sanitize_hosts 规则一致）----
   // 两种数据源（Glances 已移除，2026-12-18）：
-  //   http(s)://（含旧 beszel+http://） → 自写 solagent；beszel+ssh://host:port → beszel 官方 agent
+  //   http(s)://（含旧 beszel+http://） → 轻量 Agent solagent；beszel+ssh://host:port → beszel 官方 agent
   function deriveKind(u) {
     if (typeof u !== 'string') return '';
     if (u.indexOf('beszel+ssh://') === 0) return 'beszel_ssh';
@@ -185,7 +185,7 @@
     if (!n) return '名称不能为空';
     if (!validHostName(n)) return '名称不能含 | 或换行（≤64字）';
     if (!u) return '地址不能为空';
-    if (!validHostUrl(u)) return '地址须为 http(s)://（自写Agent）或 beszel+ssh://host:port（Beszel官方），且不含空格/|';
+    if (!validHostUrl(u)) return '地址须为 http(s)://（轻量Agent）或 beszel+ssh://host:port（Beszel官方），且不含空格/|';
     return null;
   }
   // 校验 + 按 url 去重保序

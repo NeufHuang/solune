@@ -11,7 +11,7 @@ mkdir -p "$VAR" 2>/dev/null
 
 log() { printf '%s - %s\n' "$(date '+%F %T')" "$1" >> "$LOG" 2>/dev/null; }
 
-# 默认资源监控主机（自写 solagent，beszel 协议；未安装 solagent 时该卡显示离线）
+# 默认资源监控主机（轻量 Agent solagent，beszel 协议；未安装 solagent 时该卡显示离线）
 [ -f "$VAR/kiosk_hosts" ] || printf 'fnOS本机|http://127.0.0.1:61210\n' > "$VAR/kiosk_hosts"
 
 # 默认设备页隐藏清单（从内置 defaults 播种，用户可自行改）

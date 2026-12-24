@@ -8,7 +8,7 @@
 - 原生渲染（Rust + Slint），软件渲染，常驻内存约 20–30 MB（对比 Chromium 全家桶 ~400 MB）。
 - **智能设备统一在 Home Assistant 里添加/管理**；Solune 只从 HA 取数据并下发控制，不写死厂商、不在本项目做设备登录/接入。
 - 系统资源监控统一走 **Beszel 协议**（每台主机独立选择，见 `agent/` 与设置页「资源监控主机」）；Glances 支持已于 2026-12-18 移除：
-  - **自写 solagent**（默认，`agent/solagent.rs`，Rust 纯 std 单文件）：Beszel 协议 JSON，驻留 PSS **约 0.7MB**、CPU 近 0（明显低于原 Glances）；
+  - **轻量 Agent**（程序名 solagent，默认，`agent/solagent.rs`，Rust 纯 std 单文件）：Beszel 协议 JSON，驻留 PSS **约 0.7MB**、CPU 近 0（明显低于原 Glances）；
   - **Beszel 官方 agent**（beszel+ssh 直拉，免 hub，~19MB，带 GPU/SMART 全量采集）。
   - `solagent` 默认只统计物理网卡（无物理网卡时回退全部非 lo 接口）；部分 amdgpu 的 `gpu_busy_percent` 读数失真，可设 `SOLAGENT_NO_GPU=1` 关闭 GPU 采集。
 
@@ -27,7 +27,7 @@
   - 天气：Open-Meteo（当前/逐日/逐小时）+ 空气质量（air-quality-api）。
   - 农历：`src/lunar.rs`（内嵌查表算法，无第三方依赖；节气 + 节日）。
   - HA：`refresh_token` 换 `access_token`，REST 拉 `/api/states`、调 `/api/services/*`、`/api/template`（房间 area）。
-  - 资源：按 hosts 行 scheme 分发——`http(s)://` 自写 solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）。
+  - 资源：按 hosts 行 scheme 分发——`http(s)://` 轻量 Agent solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）。
   - 资源轮询：资源页可见时每 5 秒刷新，隐藏时降到 30 秒；切回资源页立即刷新。SSH 取数默认用 ControlMaster 复用连接，并为单次探测设置硬超时。
   - 配置热加载：`refresh_token` / hosts 文件 mtime 变化即自动重读，无需重启。
 - 运行环境：`Xorg + openbox + unclutter`，systemd 服务 `solune-kiosk`。看板以 1366×768 为逻辑设计基准，启动时按 `xrandr` 当前屏幕分辨率自动设置 `WINIT_X11_SCALE_FACTOR`（如 2548×1365 约 1.777×），分辨率/旋转变化后自动按新尺寸重启；需固定缩放时设 `SOLUNE_SCALE=<倍数>`。
@@ -67,7 +67,7 @@ systemctl restart solune-kiosk
 - `/etc/systemd/system/solune-kiosk.service`：开机全屏自启（Xorg on tty1）。
 - 用户配置（均可用环境变量覆盖，见下）：
   - `~/.config/kiosk_hosts`：资源监控主机，每行 `名称|地址`，地址两种写法：
-    `http://IP:61210`（自写 solagent）、`beszel+ssh://IP:45676`（Beszel 官方 agent，需在 fnOS 放私钥 `$VAR/beszel_agent_key`）。
+    `http://IP:61210`（轻量 Agent solagent）、`beszel+ssh://IP:45676`（Beszel 官方 agent，需在 fnOS 放私钥 `$VAR/beszel_agent_key`）。
     **fnOS 设置页「资源监控主机」区可直接增删改并选类型、做连通性测试**，保存后按 mtime 热加载，1–5 秒内生效，无需重启。
   - `~/.config/kiosk_favorites`：设备置顶，每行一个 `entity_id`。
   - `~/.config/kiosk_hidden`：设备页隐藏清单，每行一个 `entity_id`（`#` 注释）；另：`unavailable`/`unknown` 的实体默认不进设备页。
@@ -75,7 +75,7 @@ systemctl restart solune-kiosk
   - `~/.config/kiosk_notes`：留言板纯文本（屏上只读，手机/ssh 编辑）。
 - 环境变量覆盖：`SOLUNE_TOKEN_FILE`、`SOLUNE_HOSTS_FILE`、`SOLUNE_FAVORITES_FILE`、`SOLUNE_HIDDEN_FILE`、`SOLUNE_QUICKACTS_FILE`、`SOLUNE_NOTES_FILE`；调试可用 `SOLUNE_START_PAGE=N` 指定启动页，`SOLUNE_SCALE=<倍数>` 固定界面缩放（不再随屏幕自动缩放）。
 - 资源监控各机安装：
-  - 自写 solagent（默认）：`bash agent/install_solagent.sh`（本机）或 `bash agent/install_solagent.sh user@host`（远端；容器编译 rustc 单文件 + systemd `solagent.service`，监听 61210）；
+  - 轻量 Agent solagent（默认）：`bash agent/install_solagent.sh`（本机）或 `bash agent/install_solagent.sh user@host`（远端；容器编译 rustc 单文件 + systemd `solagent.service`，监听 61210）；
   - Beszel 官方：`beszel-agent -l 45676 -k "$(cat 公钥)"` + systemd，看板侧配 `beszel+ssh://IP:45676` 并放私钥。
 
 ## 说明

@@ -121,7 +121,7 @@ t('deriveKind 两类判定', () => {
 });
 
 t('validateHost 接受 beszel 两 scheme，拒绝其它 beszel+ 前缀', () => {
-  assert.strictEqual(S.validateHost({ name: '自写', url: 'beszel+http://192.0.2.10:61210' }), null);
+  assert.strictEqual(S.validateHost({ name: '轻量', url: 'beszel+http://192.0.2.10:61210' }), null);
   assert.strictEqual(S.validateHost({ name: '官方', url: 'beszel+ssh://192.0.2.10:45676' }), null);
   assert.strictEqual(S.validateHost({ name: 'agent', url: 'http://192.0.2.10:61210' }), null);
   assert.ok(S.validateHost({ name: 'X', url: 'beszel+ftp://x' }), 'beszel+ftp 应拒绝');
@@ -159,9 +159,9 @@ t('sanitizeHosts 保留 beszel scheme + 去重', () => {
 });
 
 t('textToHosts 支持 beszel 行', () => {
-  const text = '自写机|beszel+http://1.2.3.4:61210\n官方机|beszel+ssh://1.2.3.4:45676\n';
+  const text = '轻量机|beszel+http://1.2.3.4:61210\n官方机|beszel+ssh://1.2.3.4:45676\n';
   assert.deepStrictEqual(S.textToHosts(text), [
-    { name: '自写机', url: 'beszel+http://1.2.3.4:61210' },
+    { name: '轻量机', url: 'beszel+http://1.2.3.4:61210' },
     { name: '官方机', url: 'beszel+ssh://1.2.3.4:45676' },
   ]);
 });

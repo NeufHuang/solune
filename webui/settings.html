@@ -258,7 +258,7 @@ input[type=range]{flex:1}
 
   <section id="t-hosts" class="tabpane" hidden>
    <div class="pane"><h3>资源监控主机</h3>
-    <div class="sub">类型二选一：自写Agent（轻量 ~1MB，http://IP:61210，安装见 agent/install_solagent.sh）或 Beszel官方（ssh://IP:端口，需放私钥）。保存后实体屏资源页 1–5 秒内生效。</div>
+    <div class="sub">类型二选一：轻量Agent（约 1MB，http://IP:61210，安装见 agent/install_solagent.sh）或 Beszel官方（ssh://IP:端口，需放私钥）。保存后实体屏资源页 1–5 秒内生效。</div>
     <div id="hosts"></div>
     <div style="margin-top:8px"><button id="addHost" type="button" class="add">+ 添加主机</button></div>
    </div>
@@ -700,7 +700,7 @@ input[type=range]{flex:1}
   // ---- 资源监控主机 ----
   var hostRows = [];   // [{name,kind,bare}] 当前编辑态；url = composeUrl(kind,bare)
   var PH = { agent: 'http://IP:61210', beszel_ssh: 'IP:端口' };
-  var KIND_OPTS = [['agent','自写Agent'],['beszel_ssh','Beszel官方']];
+  var KIND_OPTS = [['agent','轻量Agent'],['beszel_ssh','Beszel官方']];
   function renderHosts(){
     var box = document.getElementById('hosts'); box.innerHTML = '';
     hostRows.forEach(function(h, idx){

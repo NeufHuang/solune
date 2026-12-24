@@ -141,7 +141,7 @@ pub fn offline_row(name: &str, reason: &str) -> ResRow {
 }
 
 // hosts 行 URL 的数据源（Glances 支持已移除，2026-12-18）：
-//   http(s)://...          → 自写 solagent（GET / 即回 beszel info JSON）
+//   http(s)://...          → 轻量 Agent solagent（GET / 即回 beszel info JSON）
 //   beszel+http://...      → 同上（旧写法，兼容存量行）
 //   beszel+ssh://host:port → beszel 官方 agent（ssh 直拉 legacy JSON）
 #[derive(Debug)]
@@ -681,7 +681,7 @@ mod tests {
                 let _ = s.write_all(resp.as_bytes());
             }
         });
-        let r = probe_row("自写机", &format!("beszel+http://127.0.0.1:{}", port));
+        let r = probe_row("轻量机", &format!("beszel+http://127.0.0.1:{}", port));
         assert!(r.online);
         assert!((r.cpu - 11.4).abs() < 0.05);
         assert_eq!(r.cpu_t.as_str(), "11%");
