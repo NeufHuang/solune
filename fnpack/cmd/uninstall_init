@@ -1,5 +1,6 @@
 #!/bin/bash
-
-### This script is called after the user uninstalls the application.
-
+# 卸载前：停止应用进程，恢复控制台显示
+set +e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+[ -x "$DIR/main" ] && bash "$DIR/main" stop
 exit 0

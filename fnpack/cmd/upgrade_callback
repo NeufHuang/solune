@@ -1,5 +1,7 @@
 #!/bin/bash
-
-### This script is called after the user upgrades the application.
-
+# 升级后：沿用安装回调的数据播种与权限整修逻辑，不覆盖现有数据。
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$DIR/install_callback" ]; then
+  bash "$DIR/install_callback"
+fi
 exit 0

@@ -1,6 +1,8 @@
 {
-    "defaults":
-    {
-        "run-as": "root"
-    }
+  "defaults": {
+    "run-as": "package"
+  },
+  "username": "solune",
+  "groupname": "solune",
+  "join-groups": ["video", "input"]
 }

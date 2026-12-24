@@ -1,6 +1,3 @@
 #!/bin/bash
-# 卸载前：先停掉虚拟显示与推流进程
-set +e
-DIR="$(cd "$(dirname "$0")" && pwd)"
-[ -x "$DIR/main" ] && bash "$DIR/main" stop
+# 卸载后：用户数据默认由 fnOS 的应用数据保留策略处理，这里不做删除。
 exit 0

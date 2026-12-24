@@ -1,5 +1,9 @@
 #!/bin/bash
+# 升级前：停止本应用自己的进程（仅依据 cmd/main 记录的 pid，不做全局 pkill）。
+set +e
+DIR="$(cd "$(dirname "$0")" && pwd)"
 
-### This script is called before the user upgrades the application.
-
+if [ -x "$DIR/main" ]; then
+  bash "$DIR/main" stop >/dev/null 2>&1
+fi
 exit 0
