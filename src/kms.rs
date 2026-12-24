@@ -1220,12 +1220,16 @@ fn execute_ipc(cmd: &str, shared: &Shared, proxy: &Proxy) -> String {
         }
         "screen_off" => {
             shared.screen_off.store(true, Ordering::Relaxed);
+            // 面板背光以本命令为准直接断：只看循环里标志位变化的话，
+            // 外部（设置页兜底/其它进程）改过 bl_power 后会永久失同步
+            shared.set_panel_power(false);
             shared.present_dirty.store(true, Ordering::Relaxed);
             shared.wake.wake();
             "ok".into()
         }
         "screen_on" => {
             shared.screen_off.store(false, Ordering::Relaxed);
+            shared.set_panel_power(true);
             shared.present_dirty.store(true, Ordering::Relaxed);
             shared.wake.wake();
             "ok".into()
