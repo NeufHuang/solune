@@ -4,9 +4,11 @@
             "title": "昼夕 Solune",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
-            "protocol": "http",
-            "url": "/cgi/ThirdParty/solune/index.cgi/settings",
-            "allUsers": true
+            "protocol": "",
+            "gatewayPrefix": "/app/solune",
+            "gatewaySocket": "app.sock",
+            "url": "/app/solune",
+            "allUsers": false
         }
     }
 }
