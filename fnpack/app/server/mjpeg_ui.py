@@ -310,11 +310,25 @@ def apply_touch_rotation(deg):
 
 
 def backlight_nodes():
-    for d in sorted(glob.glob("/sys/class/backlight/*")):
+    """背光节点选择：与 Rust detect_panel 同口径同顺序——
+    优先可写且带 bl_power 的节点，其次首个可写亮度节点，最后首个存在的节点。"""
+    nodes = sorted(glob.glob("/sys/class/backlight/*"))
+    first_writable = ""
+    first_any = ""
+    for d in nodes:
         p = os.path.join(d, "brightness")
-        if os.path.exists(p):
-            return p, os.path.join(d, "max_brightness")
-    return "", ""
+        if not os.path.exists(p):
+            continue
+        m = os.path.join(d, "max_brightness")
+        if not first_any:
+            first_any = (p, m)
+        if os.access(p, os.W_OK):
+            if not first_writable:
+                first_writable = (p, m)
+            bp = os.path.join(d, "bl_power")
+            if os.path.exists(bp) and os.access(bp, os.W_OK):
+                return p, m
+    return first_writable or first_any or ("", "")
 
 
 def backlight_pct():

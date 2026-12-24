@@ -159,8 +159,10 @@ fn detect_panel() -> (Option<String>, Option<String>, i64) {
     let Ok(rd) = std::fs::read_dir("/sys/class/backlight") else {
         return (None, None, 100);
     };
-    for e in rd.flatten() {
-        let dir = e.path();
+    // 按设备名排序：与设置页（Python backlight_nodes）同顺序选节点，多背光设备时不会各选一个
+    let mut dirs: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    dirs.sort();
+    for dir in dirs {
         let bright = dir.join("brightness");
         if !panel_writable(&bright) {
             continue;
