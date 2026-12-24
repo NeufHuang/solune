@@ -4346,7 +4346,11 @@ name = "solune"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "drm",
  "i-slint-core",
+ "image",
+ "input",
+ "libc",
  "serde",
  "serde_json",
  "slint",

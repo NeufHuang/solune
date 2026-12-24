@@ -2,6 +2,8 @@ slint::include_modules!();
 
 mod lunar;
 mod resmon;
+#[cfg(feature = "kms")]
+mod kms;
 
 use chrono::{Datelike, Local, Timelike};
 use slint::{Model, ModelRc, Timer, TimerMode, VecModel};
@@ -139,6 +141,11 @@ struct SoluneCfg {
     info_panel_interval: u64,
     photo_dir: String,
     photo_interval: u64,
+    rotation: u32,
+    brightness: i32,
+    auto_brightness: bool,
+    screen_timeout: i64,
+    resolution: String,
     indoor_temp_entity: String,
     indoor_humidity_entity: String,
     ha_url: String,
@@ -160,6 +167,11 @@ impl Default for SoluneCfg {
             info_panel_interval: 10,
             photo_dir: String::new(),
             photo_interval: 15,
+            rotation: 0,
+            brightness: 0,
+            auto_brightness: false,
+            screen_timeout: 0,
+            resolution: String::new(),
             indoor_temp_entity: String::new(),
             indoor_humidity_entity: String::new(),
             ha_url: default_ha_url(),
@@ -170,6 +182,20 @@ impl Default for SoluneCfg {
         }
     }
 }
+/// 分辨率字符串必须为空（自动）或 WxH，且尺寸在合理范围内。
+fn valid_resolution(s: &str) -> bool {
+    if s.is_empty() {
+        return true;
+    }
+    let Some((w, h)) = s.split_once('x') else {
+        return false;
+    };
+    match (w.parse::<u32>(), h.parse::<u32>()) {
+        (Ok(w), Ok(h)) => (1..=16384).contains(&w) && (1..=16384).contains(&h),
+        _ => false,
+    }
+}
+
 impl SoluneCfg {
     fn sanitize(mut self) -> Self {
         // 全关时兜底保留信息页，避免黑屏
@@ -205,6 +231,16 @@ impl SoluneCfg {
             .trim()
             .to_string();
         self.photo_interval = self.photo_interval.clamp(3, 3600);
+        self.rotation = match self.rotation {
+            90 | 180 | 270 => self.rotation,
+            _ => 0,
+        };
+        self.brightness = self.brightness.clamp(0, 100);
+        self.screen_timeout = self.screen_timeout.clamp(0, 86400);
+        self.resolution = self.resolution.trim().to_ascii_lowercase();
+        if !valid_resolution(&self.resolution) {
+            self.resolution.clear();
+        }
         self.indoor_temp_entity = clean_sensor_entity(&self.indoor_temp_entity);
         self.indoor_humidity_entity = clean_sensor_entity(&self.indoor_humidity_entity);
         self.countdowns = std::mem::take(&mut self.countdowns)
@@ -2083,7 +2119,38 @@ fn restart_with_scale(ui: &Dashboard, scale: f64) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
-    let (ui_scale, auto_scale) = init_ui_scale();
+    #[cfg(feature = "kms")]
+    let kms_mode = crate::kms::is_kms_mode();
+    #[cfg(not(feature = "kms"))]
+    let kms_mode = false;
+    #[cfg(feature = "kms")]
+    if kms_mode {
+        let c0 = load_cfg(&config_file());
+        if let Err(e) = crate::kms::init(
+            c0.rotation,
+            &c0.resolution,
+            c0.brightness,
+            c0.screen_timeout,
+        ) {
+            eprintln!("solune: {e}");
+            if let Ok(p) = std::env::var("SOLUNE_ERROR_FILE") {
+                let _ = std::fs::write(p, format!("{e}\n"));
+            }
+            return Err(slint::PlatformError::Other(e));
+        }
+    }
+    let (ui_scale, auto_scale) = if kms_mode {
+        #[cfg(feature = "kms")]
+        {
+            (crate::kms::scale(), false)
+        }
+        #[cfg(not(feature = "kms"))]
+        {
+            (1.0, false)
+        }
+    } else {
+        init_ui_scale()
+    };
     let ui = Dashboard::new()?;
     // 关闭 Slint 的松手惯性滑行：Flickable 的摩擦系数在库里写死（0.015），
     // 一次快滑会一路甩到底，中间位置很难停住。设为 Reduced 后拖动 1:1 跟手、松手即停。
@@ -2161,6 +2228,17 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(c) = load_cfg_opt(&config_file()) {
                     last_cfg_m = m;
                     apply_cfg(&ui, &c);
+                    #[cfg(feature = "kms")]
+                    if crate::kms::is_kms_mode() {
+                        let _ = crate::kms::apply_config(
+                            c.rotation,
+                            &c.resolution,
+                            c.brightness,
+                            c.auto_brightness,
+                            c.screen_timeout,
+                            ui.get_page(),
+                        );
+                    }
                     let loc = (c.weather_lat, c.weather_lon);
                     if loc != last_weather_loc {
                         last_weather_loc = loc;
@@ -3191,7 +3269,19 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     });
 
-    ui.run()
+    let run_result = ui.run();
+    #[cfg(feature = "kms")]
+    if let Some(page) = crate::kms::take_restart_page() {
+        use std::os::unix::process::CommandExt;
+        if let Ok(exe) = std::env::current_exe() {
+            let err = std::process::Command::new(exe)
+                .env("SOLUNE_START_PAGE", page.to_string())
+                .exec();
+            eprintln!("solune: restart for display change failed: {err}");
+        }
+        std::process::exit(1);
+    }
+    run_result
 }
 
 #[cfg(test)]
@@ -3347,6 +3437,31 @@ mod tests {
         assert_eq!(load_cfg(&p2).photo_interval, 3600);
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&p2);
+    }
+
+    #[test]
+    fn cfg_display_fields_sanitize() {
+        let mut c = SoluneCfg::default();
+        c.rotation = 42;
+        c.brightness = 250;
+        c.screen_timeout = -5;
+        c.resolution = " 1920X1080 ".into();
+        let c = c.sanitize();
+        assert_eq!(c.rotation, 0);
+        assert_eq!(c.brightness, 100);
+        assert_eq!(c.screen_timeout, 0);
+        assert_eq!(c.resolution, "1920x1080");
+
+        let mut c = SoluneCfg::default();
+        c.rotation = 270;
+        c.brightness = -3;
+        c.screen_timeout = 999_999;
+        c.resolution = "bogus".into();
+        let c = c.sanitize();
+        assert_eq!(c.rotation, 270);
+        assert_eq!(c.brightness, 0);
+        assert_eq!(c.screen_timeout, 86_400);
+        assert_eq!(c.resolution, "");
     }
 
     #[test]
