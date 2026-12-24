@@ -331,13 +331,22 @@ def backlight_nodes():
     return first_writable or first_any or ("", "")
 
 
+def read_sysfs(path):
+    """读 sysfs 文本节点（去空白），读取失败返回空串；用 with 关闭句柄。"""
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
 def backlight_pct():
     p, m = backlight_nodes()
     if KMS and p:
         # 面板背光可写时，真实亮度由 sysfs 决定（Rust 输出时不再二次压暗）
         try:
-            mx = max(1, int(open(m).read().strip()))
-            cur = int(open(p).read().strip())
+            mx = max(1, int(read_sysfs(m)))
+            cur = int(read_sysfs(p))
             return max(1, min(100, int(round(cur * 100.0 / mx))))
         except Exception:
             pass
@@ -350,8 +359,8 @@ def backlight_pct():
     if not p:
         return 0
     try:
-        mx = max(1, int(open(m).read().strip()))
-        cur = int(open(p).read().strip())
+        mx = max(1, int(read_sysfs(m)))
+        cur = int(read_sysfs(p))
         return max(1, min(100, int(round(cur * 100.0 / mx))))
     except Exception:
         return 0
@@ -369,7 +378,7 @@ def apply_brightness(pct):
         return False
     try:
         pct = max(1, min(100, int(pct)))
-        mx = max(1, int(open(m).read().strip()))
+        mx = max(1, int(read_sysfs(m)))
         val = max(1, min(mx, int(round(mx * pct / 100.0))))
         with open(p, "w", encoding="ascii") as f:
             f.write(str(val))
@@ -384,11 +393,10 @@ def panel_power_get():
     p, _ = backlight_nodes()
     if not p:
         return None
-    try:
-        v = open(os.path.join(os.path.dirname(p), "bl_power")).read().strip()
-        return v != "0"
-    except Exception:
+    v = read_sysfs(os.path.join(os.path.dirname(p), "bl_power"))
+    if not v:
         return None
+    return v != "0"
 
 
 def panel_power_set(on):

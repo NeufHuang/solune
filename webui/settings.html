@@ -934,7 +934,8 @@ input[type=range]{flex:1}
     }).catch(function(){ topbarTip('开启屏幕失败'); });
   });
   // 定时同步显示状态：自动息屏、外部输入唤醒或操作回调丢失时按钮也能回到正确状态
-  setInterval(refreshDisplayState, 4000);
+  // 页面在后台时跳过轮询（打开设置页不刷屏也能及时回来）
+  setInterval(function(){ if (!document.hidden) refreshDisplayState(); }, 4000);
 
   var pv = document.getElementById('pv');
   var pvTimer = null;
