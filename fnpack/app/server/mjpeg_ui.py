@@ -314,6 +314,31 @@ def apply_brightness(pct):
         return False
 
 
+def panel_power_get():
+    """面板背光是否已断开（bl_power 非 0 视为关）；无节点返回 None。
+    看板显示进程未运行时，屏幕开关直接读写 sysfs（solune 属 video 组）。"""
+    p, _ = backlight_nodes()
+    if not p:
+        return None
+    try:
+        v = open(os.path.join(os.path.dirname(p), "bl_power")).read().strip()
+        return v != "0"
+    except Exception:
+        return None
+
+
+def panel_power_set(on):
+    p, _ = backlight_nodes()
+    if not p:
+        return False
+    try:
+        with open(os.path.join(os.path.dirname(p), "bl_power"), "w", encoding="ascii") as f:
+            f.write("0" if on else "4")
+        return True
+    except Exception:
+        return False
+
+
 def apply_display(cfg):
     if KMS:
         return
@@ -668,6 +693,11 @@ class Handler(core.SettingsHandler):
         if KMS:
             st = kms_status()
             active = display_active()
+            if active:
+                screen_off = bool(st.get("screen_off"))
+            else:
+                # 看板显示进程不在时，屏幕开关直接控制面板背光，状态以 sysfs 为准
+                screen_off = bool(panel_power_get())
             cur = st.get("resolution") or ""
             modes = list(st.get("modes") or [])
             return {
@@ -677,7 +707,7 @@ class Handler(core.SettingsHandler):
                 "screen": st.get("screen") or "",
                 "screens": st.get("screens") or [],
                 "active": active,
-                "screen_off": bool(st.get("screen_off")) if active else False,
+                "screen_off": screen_off,
             }
         cur, modes = display_modes()
         return {"brightness": backlight_pct(), "resolution": cur,
@@ -689,13 +719,17 @@ class Handler(core.SettingsHandler):
         return {"display": self.display_info()}
 
     def screen_off(self):
-        """关闭实体屏：KMS 下 Rust 呈现黑帧并断开面板背光，任意触摸/键鼠/网页输入唤醒。"""
+        """关闭实体屏：显示进程在跑时由 Rust 呈现黑帧并断开面板背光；不在跑时直接断背光。"""
+        if KMS and not display_active():
+            return panel_power_set(False)
         return dpms_force(True)
 
     def screen_on(self):
-        """重新打开实体屏：KMS 下通知 Rust 恢复面板背光并重绘。"""
+        """重新打开实体屏：显示进程在跑时由 Rust 恢复背光并重绘；不在跑时直接写 sysfs。"""
         if KMS:
-            return ipc_ok("screen_on")
+            if display_active():
+                return ipc_ok("screen_on")
+            return panel_power_set(True)
         try:
             return subprocess.run(["xset", "dpms", "force", "on"], env=dict(os.environ),
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

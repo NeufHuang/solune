@@ -101,7 +101,7 @@ input[type=range]{flex:1}
   <button id="save">保存</button>
   <button id="uiClose" type="button" class="ghost" title="停止 Solune 显示并回到系统默认显示（设置页保持可用，可再次开启）">关闭界面显示</button>
   <button id="uiOpen" type="button" class="ghost" style="display:none" title="重新拉起 Solune 显示并接管屏幕">开启界面显示</button>
-  <button id="screenOff" type="button" class="ghost" title="关闭屏幕并断开面板背光，轻触屏幕或点按预览唤醒">关闭屏幕</button>
+  <button id="screenOff" type="button" class="ghost" title="关闭屏幕并断开面板背光；界面显示开启时可轻触实体屏或点按预览唤醒">关闭屏幕</button>
   <button id="screenOn" type="button" class="ghost" style="display:none" title="恢复面板背光并重新显示画面">开启屏幕</button>
 </header>
 <div id="row">
@@ -891,8 +891,9 @@ input[type=range]{flex:1}
     var off = !!dsp.screen_off;
     if (uiCloseBtn) uiCloseBtn.style.display = active ? '' : 'none';
     if (uiOpenBtn) uiOpenBtn.style.display = active ? 'none' : '';
-    if (screenOffBtn) screenOffBtn.style.display = (active && !off) ? '' : 'none';
-    if (screenOnBtn) screenOnBtn.style.display = (active && off) ? '' : 'none';
+    // 关闭界面显示后仍保留屏幕开关（此时直接控制面板背光）
+    if (screenOffBtn) screenOffBtn.style.display = off ? 'none' : '';
+    if (screenOnBtn) screenOnBtn.style.display = off ? '' : 'none';
   }
   function refreshDisplayState(){
     return apiGET('api/config').then(function(d){

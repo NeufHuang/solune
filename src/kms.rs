@@ -1688,6 +1688,8 @@ pub fn init(
     if !auto_brightness && brightness > 0 {
         shared.set_panel_brightness(brightness);
     }
+    // 接管显示时确保面板背光是亮的（看板显示进程未运行时可能已经通过设置页关过面板）
+    shared.set_panel_power(true);
     // 接管 CRTC 之后立即安装信号处理：启动期收到 SIGTERM/SIGINT 时，事件循环开始后会先恢复显示再退出
     install_signals(&shared);
     let _ = SHARED.set(shared.clone());
