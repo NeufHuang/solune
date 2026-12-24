@@ -105,6 +105,7 @@ def kms_status():
 
 def display_active():
     """KMS 显示进程当前是否在跑（IPC 能否正常应答）。"""
+    reap_display_procs()
     if not KMS:
         return True
     r = ipc("status")
@@ -114,6 +115,19 @@ def display_active():
         return bool(json.loads(r).get("ok"))
     except Exception:
         return False
+
+
+display_procs = []
+
+
+def reap_display_procs():
+    """回收本进程拉起的看板子进程，避免其退出后留下僵尸进程（会被误判为仍在运行）。"""
+    for p in list(display_procs):
+        try:
+            if p.poll() is not None:
+                display_procs.remove(p)
+        except Exception:
+            display_procs.remove(p)
 
 
 def display_pid_file():
@@ -811,6 +825,7 @@ class Handler(core.SettingsHandler):
                 p = subprocess.Popen([exe], cwd=os.path.dirname(exe), start_new_session=True)
             except Exception:
                 return False
+            display_procs.append(p)
             try:
                 with open(display_pid_file(), "w", encoding="ascii") as f:
                     f.write("%d\n" % p.pid)

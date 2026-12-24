@@ -48,6 +48,11 @@ alive_pid() {
   [ -n "$p" ] || return 1
   [ -d "/proc/$p" ] || return 1
   kill -0 "$p" 2>/dev/null
+  [ $? -eq 0 ] || return 1
+  # 僵尸进程（已退出但未被父进程回收）不算存活，否则关闭界面显示后 status/start 会误判仍在运行
+  local st
+  st="$(sed 's/^.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f1)"
+  [ "$st" != "Z" ]
 }
 
 export_vars() {
@@ -188,13 +193,12 @@ stop_app() {
 }
 
 status_app() {
-  local wpid rpid
+  local wpid
   wpid="$(read_pid "$PID_WEB")"
-  rpid="$(read_pid "$PID_SOLUNE")"
-  if alive_pid "$wpid" && alive_pid "$rpid"; then
-    return 0
-  fi
-  return 3
+  # 网页设置在跑即算应用运行中：看板可能被用户在设置页「关闭界面显示」停掉，
+  # 此时设置页仍可用、能重新开启界面显示；缺网页进程才算应用未运行
+  alive_pid "$wpid" || return 3
+  return 0
 }
 
 case "${1:-}" in
