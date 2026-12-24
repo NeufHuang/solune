@@ -910,13 +910,15 @@ input[type=range]{flex:1}
     }).catch(function(){ topbarTip('关闭界面失败'); });
   });
   if (uiOpenBtn) uiOpenBtn.addEventListener('click', function(){
+    if (uiOpenBtn.disabled) return;
+    uiOpenBtn.disabled = true;
     topbarTip('正在开启界面显示…');
     apiPOST('api/ui/open', {}).then(function(d){
       if (!d || !d.ok){ topbarTip('开启界面显示失败'); return; }
       topbarTip('界面已开启');
       applyDisplayState((d && d.display) || {active:true, screen_off:false});
       refreshDisplayState();
-    }).catch(function(){ topbarTip('开启界面显示失败'); });
+    }).catch(function(){ topbarTip('开启界面显示失败'); }).then(function(){ uiOpenBtn.disabled = false; });
   });
   if (screenOffBtn) screenOffBtn.addEventListener('click', function(){
     apiPOST('api/screen/off', {}).then(function(d){

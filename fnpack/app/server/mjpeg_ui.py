@@ -23,6 +23,7 @@ latest = {"jpeg": None, "seq": 0, "req": 0, "done": 0}
 cond = threading.Condition()
 frame_lock = threading.Lock()
 status_lock = threading.Lock()
+ui_open_lock = threading.Lock()
 status_cache = {"ts": 0.0, "data": {}}
 VW = VH = 0
 DISPLAY = ":99"
@@ -111,6 +112,41 @@ def display_active():
         return False
     try:
         return bool(json.loads(r).get("ok"))
+    except Exception:
+        return False
+
+
+def display_pid_file():
+    """看板 PID 文件路径（与 cmd/main 的 PID_SOLUNE 一致）。"""
+    return os.environ.get("SOLUNE_PID_FILE") or os.path.join(
+        os.path.dirname(IPC_SOCK), "solune.pid")
+
+
+def pid_alive(pid):
+    """进程是否存活且不是僵尸（/proc/<pid>/stat 状态 Z 视为已退出）。"""
+    if not pid or pid <= 0:
+        return False
+    try:
+        with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as f:
+            state = f.read().rsplit(")", 1)[1].split()[0]
+        return state != "Z"
+    except Exception:
+        return False
+
+
+def display_starting():
+    """PID 文件里的看板进程是否仍在（正在初始化、IPC 尚未就绪时也算在跑）。"""
+    try:
+        with open(display_pid_file(), encoding="ascii") as f:
+            pid = int(f.read().strip())
+    except Exception:
+        return False
+    if not pid_alive(pid):
+        return False
+    # 只认看板自身进程，避免 PID 复用到无关进程时误判（僵尸进程 cmdline 为空，同样落在这里）
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            return b"solune" in f.read()
     except Exception:
         return False
 
@@ -760,33 +796,34 @@ class Handler(core.SettingsHandler):
             return False
 
     def ui_open(self):
-        """重新开启界面显示：KMS 下显示进程不在时按当前配置拉起 solune。"""
+        """重新开启界面显示：KMS 下显示进程不在时按当前配置拉起 solune。
+
+        串行化请求并按 PID 文件判活：并发/重复点击只拉起一个看板进程。"""
         if not KMS:
             return False
-        if display_active():
-            return True
-        exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solune")
-        if not os.path.exists(exe):
-            return False
-        try:
-            p = subprocess.Popen([exe], cwd=os.path.dirname(exe), start_new_session=True)
-        except Exception:
-            return False
-        pid_file = os.environ.get("SOLUNE_PID_FILE") or os.path.join(
-            os.path.dirname(IPC_SOCK), "solune.pid")
-        try:
-            with open(pid_file, "w", encoding="ascii") as f:
-                f.write("%d\n" % p.pid)
-        except Exception:
-            pass
-        # 等 IPC 就绪（KMS 初始化 + Slint 启动）
-        for _ in range(150):
-            if p.poll() is not None:
-                return False
-            if display_active():
+        with ui_open_lock:
+            if display_active() or display_starting():
                 return True
-            time.sleep(0.1)
-        return False
+            exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solune")
+            if not os.path.exists(exe):
+                return False
+            try:
+                p = subprocess.Popen([exe], cwd=os.path.dirname(exe), start_new_session=True)
+            except Exception:
+                return False
+            try:
+                with open(display_pid_file(), "w", encoding="ascii") as f:
+                    f.write("%d\n" % p.pid)
+            except Exception:
+                pass
+            # 等 IPC 就绪（KMS 初始化 + Slint 启动）
+            for _ in range(150):
+                if p.poll() is not None:
+                    return False
+                if display_active():
+                    return True
+                time.sleep(0.1)
+            return False
 
     def do_POST(self):
         self._strip_prefix()
