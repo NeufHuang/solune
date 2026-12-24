@@ -787,6 +787,19 @@ class SettingsHandler(BaseHTTPRequestHandler):
         """重新开启界面显示（fnOS 覆盖为重新拉起显示进程；无屏平台 no-op）"""
         return False
 
+    def display_info(self):
+        """当前显示状态（无屏平台：始终已开启且未熄屏）"""
+        return {"active": True, "screen_off": False, "brightness": 0}
+
+    def _post_display_json(self, ok):
+        """写操作返回 {ok, display}，前端据此直接更新按钮状态，无需再等一次 /api/config。"""
+        body = {"ok": ok}
+        try:
+            body["display"] = self.display_info()
+        except Exception:
+            pass
+        self._json(200, body)
+
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         if u.path.endswith("/api/ui/close"):
@@ -796,7 +809,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 ok = bool(self.ui_close())
             except Exception:
                 ok = False
-            self._json(200, {"ok": ok}); return
+            self._post_display_json(ok); return
         if u.path.endswith("/api/ui/open"):
             if not self._allowed_write():
                 self._json(403, {"ok": False, "error": "forbidden"}); return
@@ -804,7 +817,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 ok = bool(self.ui_open())
             except Exception:
                 ok = False
-            self._json(200, {"ok": ok}); return
+            self._post_display_json(ok); return
         if u.path.endswith("/api/screen/off"):
             if not self._allowed_write():
                 self._json(403, {"ok": False, "error": "forbidden"}); return
@@ -812,7 +825,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 ok = bool(self.screen_off())
             except Exception:
                 ok = False
-            self._json(200, {"ok": ok}); return
+            self._post_display_json(ok); return
         if u.path.endswith("/api/screen/on"):
             if not self._allowed_write():
                 self._json(403, {"ok": False, "error": "forbidden"}); return
@@ -820,7 +833,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 ok = bool(self.screen_on())
             except Exception:
                 ok = False
-            self._json(200, {"ok": ok}); return
+            self._post_display_json(ok); return
         if u.path.endswith("/api/config"):
             if not self._allowed_write():
                 self._json(403, {"ok": False, "error": "forbidden"}); return

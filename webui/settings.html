@@ -904,7 +904,8 @@ input[type=range]{flex:1}
     apiPOST('api/ui/close', {}).then(function(d){
       if (!d || !d.ok){ topbarTip('关闭界面失败'); return; }
       topbarTip('界面已关闭，系统显示已恢复');
-      applyDisplayState({active:false});
+      applyDisplayState((d && d.display) || {active:false, screen_off:false});
+      refreshDisplayState();
     }).catch(function(){ topbarTip('关闭界面失败'); });
   });
   if (uiOpenBtn) uiOpenBtn.addEventListener('click', function(){
@@ -912,21 +913,25 @@ input[type=range]{flex:1}
     apiPOST('api/ui/open', {}).then(function(d){
       if (!d || !d.ok){ topbarTip('开启界面显示失败'); return; }
       topbarTip('界面已开启');
+      applyDisplayState((d && d.display) || {active:true, screen_off:false});
       refreshDisplayState();
     }).catch(function(){ topbarTip('开启界面显示失败'); });
   });
   if (screenOffBtn) screenOffBtn.addEventListener('click', function(){
     apiPOST('api/screen/off', {}).then(function(d){
       topbarTip((d && d.ok) ? '屏幕已关闭，轻触实体屏或点按预览唤醒' : '关闭失败');
-      if (d && d.ok) applyDisplayState({active:true, screen_off:true});
+      if (d && d.ok) applyDisplayState((d && d.display) || {active:true, screen_off:true});
     }).catch(function(){ topbarTip('关闭失败'); });
   });
   if (screenOnBtn) screenOnBtn.addEventListener('click', function(){
     apiPOST('api/screen/on', {}).then(function(d){
       topbarTip((d && d.ok) ? '屏幕已开启' : '开启屏幕失败');
+      if (d && d.ok) applyDisplayState((d && d.display) || {active:true, screen_off:false});
       refreshDisplayState();
     }).catch(function(){ topbarTip('开启屏幕失败'); });
   });
+  // 定时同步显示状态：自动息屏、外部输入唤醒或操作回调丢失时按钮也能回到正确状态
+  setInterval(refreshDisplayState, 4000);
 
   var pv = document.getElementById('pv');
   var pvTimer = null;

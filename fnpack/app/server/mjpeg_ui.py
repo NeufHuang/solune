@@ -663,14 +663,14 @@ class Handler(core.SettingsHandler):
         except Exception:
             pass
 
-    def config_extra(self):
-        """GET /api/config 的平台附加字段：实体屏当前背光 / 模式列表 / 可用屏幕（KMS）"""
+    def display_info(self):
+        """当前显示状态：背光/模式/可用屏幕 + 显示进程是否在跑 + 是否熄屏。"""
         if KMS:
             st = kms_status()
             active = display_active()
             cur = st.get("resolution") or ""
             modes = list(st.get("modes") or [])
-            return {"display": {
+            return {
                 "brightness": backlight_pct(),
                 "resolution": cur,
                 "modes": modes,
@@ -678,11 +678,15 @@ class Handler(core.SettingsHandler):
                 "screens": st.get("screens") or [],
                 "active": active,
                 "screen_off": bool(st.get("screen_off")) if active else False,
-            }}
+            }
         cur, modes = display_modes()
-        return {"display": {"brightness": backlight_pct(), "resolution": cur,
-                            "modes": modes, "screen": "", "screens": [],
-                            "active": True, "screen_off": False}}
+        return {"brightness": backlight_pct(), "resolution": cur,
+                "modes": modes, "screen": "", "screens": [],
+                "active": True, "screen_off": False}
+
+    def config_extra(self):
+        """GET /api/config 的平台附加字段：实体屏当前背光 / 模式列表 / 可用屏幕（KMS）"""
+        return {"display": self.display_info()}
 
     def screen_off(self):
         """关闭实体屏：KMS 下 Rust 呈现黑帧并断开面板背光，任意触摸/键鼠/网页输入唤醒。"""
