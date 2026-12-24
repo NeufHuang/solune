@@ -458,6 +458,46 @@ fn photos_needed(page: i32, c: &SoluneCfg) -> bool {
     (page == 5 && c.pages.photos) || (page == 0 && c.pages.info && c.info_panel == "album")
 }
 
+/// fnOS 包运行时，相册目录必须位于已授权目录内（`TRIM_DATA_ACCESSIBLE_PATHS` 等）。
+/// 主线桌面没有这些环境变量，保持原有行为。
+fn photo_dir_allowed(dir: &str) -> bool {
+    let fnos = std::env::var("TRIM_PKGVAR").is_ok()
+        || std::env::var("TRIM_APPDEST").is_ok()
+        || std::env::var("TRIM_DATA_ACCESSIBLE_PATHS").is_ok()
+        || std::env::var("TRIM_DATA_SHARE_PATHS").is_ok();
+    if !fnos {
+        return true;
+    }
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    for key in ["TRIM_DATA_ACCESSIBLE_PATHS", "TRIM_DATA_SHARE_PATHS"] {
+        if let Ok(v) = std::env::var(key) {
+            for part in v.split(':') {
+                let p = part.trim();
+                if p.is_empty() {
+                    continue;
+                }
+                if let Ok(c) = std::fs::canonicalize(p) {
+                    roots.push(c);
+                }
+            }
+        }
+    }
+    for key in ["TRIM_PKGVAR", "TRIM_APPDEST"] {
+        if let Ok(v) = std::env::var(key) {
+            let p = v.trim();
+            if !p.is_empty() {
+                if let Ok(c) = std::fs::canonicalize(p) {
+                    roots.push(c);
+                }
+            }
+        }
+    }
+    let Ok(target) = std::fs::canonicalize(dir) else {
+        return false;
+    };
+    roots.iter().any(|r| target.starts_with(r))
+}
+
 /// 递归列出相册目录里的图片路径（最多 4 层、2000 张，按文件名排序）。
 fn list_photos(dir: &str) -> Vec<String> {
     fn walk(p: &std::path::Path, depth: usize, out: &mut Vec<String>) {
@@ -496,6 +536,10 @@ fn list_photos(dir: &str) -> Vec<String> {
     let mut out = Vec::new();
     let d = dir.trim();
     if d.is_empty() {
+        return out;
+    }
+    if !photo_dir_allowed(d) {
+        eprintln!("solune: 相册目录未授权，拒绝读取: {d}");
         return out;
     }
     walk(std::path::Path::new(d), 0, &mut out);
