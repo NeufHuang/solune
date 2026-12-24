@@ -1,24 +1,32 @@
 #!/usr/bin/env python3
-"""昼夕 Solune —— fnOS 内嵌网页（JPEG 轮询，适配 /cgi/ThirdParty 反代）
-X 显示 :1 --scrot 逐帧--> 最新 JPEG 缓存
-网页：<img> 定时轮询 frame.jpg（普通短请求，过 nginx/CGI 不会被 buffering 卡）
-点击/拖动：POST input -> xdotool 注入 :1
-设置页：GET /settings（左配置右预览），GET/POST /api/config，GET /api/entities
-仅依赖 python3 + scrot（缺则 PIL 兜底）+ xdotool。
-"""
-import argparse, glob, json, math, os, subprocess, threading, time, urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import sys
+"""昼夕 Solune —— fnOS 网页设置/镜像服务
 
-# 动态import core：先同目录，再仓库根webui
+两种运行模式：
+- kms（fnOS 应用默认）：Rust 看板直接走 KMS/DRM 输出，本进程只提供统一网关入口
+  （Unix Socket：`/app/solune/...`）。预览帧由 Rust 通过 IPC 编码成 JPEG；
+  点击/拖动/滚轮通过 IPC 回灌到实体屏。
+- x11（兼容旧部署）：X 显示 + scrot 抓帧 + xdotool 注入，监听 TCP 端口。
+
+设置页：GET /settings，GET/POST /api/config，GET /api/entities，
+GET /api/hosts，GET/POST /api/token，POST /input。
+"""
+import argparse, glob, json, math, os, socket, subprocess, sys, threading, time, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import ThreadingMixIn, UnixStreamServer
+
+# 动态 import core：先同目录，再仓库根 webui
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'webui'))
 import solune_settings_core as core
 
 latest = {"jpeg": None, "seq": 0, "req": 0, "done": 0}
 cond = threading.Condition()
+frame_lock = threading.Lock()
+status_lock = threading.Lock()
+status_cache = {"ts": 0.0, "data": {}}
 VW = VH = 0
 DISPLAY = ":99"
+KMS = False
 
 # ---------------- 运行期配置路径（与 cmd/main 导出的 env 一致） ----------------
 CFG_FILE = os.environ.get("SOLUNE_CONFIG_FILE", "/var/apps/solune/var/solune.json")
@@ -27,6 +35,10 @@ HID_FILE = os.environ.get("SOLUNE_HIDDEN_FILE", "/var/apps/solune/var/kiosk_hidd
 HOSTS_FILE = os.environ.get("SOLUNE_HOSTS_FILE", "/var/apps/solune/var/kiosk_hosts")
 TOKEN_FILE = os.environ.get("SOLUNE_TOKEN_FILE", "/var/apps/solune/var/ha_refresh_token")
 HA_URL = os.environ.get("SOLUNE_HA_URL", "http://127.0.0.1:8123").rstrip("/")
+IPC_SOCK = os.environ.get("SOLUNE_IPC_SOCK", "")
+FRAME_FILE = os.environ.get("SOLUNE_FRAME_FILE", "/var/apps/solune/var/run/frame.jpg")
+GATEWAY_PREFIX = os.environ.get("SOLUNE_GATEWAY_PREFIX", "")
+WEB_SOCK = os.environ.get("SOLUNE_WEB_SOCKET", "")
 
 PAGE_KEYS = ("info", "devices", "resources", "life", "monitor")
 TOGGLE_DOMAINS = ("switch", "input_boolean", "fan", "humidifier", "media_player", "cover", "light")
@@ -42,6 +54,52 @@ X_TOUCH_MATRIX = {
     270: "0 1 0 -1 0 1 0 0 1",
 }
 
+
+# ---------------- 与 Rust 看板的 IPC ----------------
+def ipc(cmd, timeout=1.5):
+    """向 Rust 发出单行命令并读取单行回复；失败返回 None（不抛异常）。"""
+    if not IPC_SOCK or not os.path.exists(IPC_SOCK):
+        return None
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(IPC_SOCK)
+        try:
+            s.sendall((cmd + "\n").encode("utf-8"))
+            buf = b""
+            while b"\n" not in buf and len(buf) < 4096:
+                chunk = s.recv(1024)
+                if not chunk:
+                    break
+                buf += chunk
+        finally:
+            s.close()
+        line = buf.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+        return line or None
+    except Exception:
+        return None
+
+
+def ipc_ok(cmd):
+    r = ipc(cmd)
+    return bool(r and r.split(" ", 1)[0] == "ok")
+
+
+def kms_status():
+    """Rust 显示状态（尺寸/模式/亮度）；IPC 短暂失败时返回最近一次缓存。"""
+    r = ipc("status")
+    if r:
+        try:
+            d = json.loads(r)
+            if d.get("ok"):
+                with status_lock:
+                    status_cache["ts"] = time.time()
+                    status_cache["data"] = d
+                return d
+        except Exception:
+            pass
+    with status_lock:
+        return dict(status_cache["data"])
 
 
 # ---------------- 屏幕旋转 / 背光（设置页保存时立即生效） ----------------
@@ -61,7 +119,11 @@ def display_output():
             first = first or parts[0]
     return first
 
+
 def apply_rotation(deg):
+    if KMS:
+        # KMS 模式下旋转由 Rust 读取配置后自行重启应用；此处无需额外动作
+        return True
     if deg not in X_ROTATE:
         deg = 0
     name = display_output()
@@ -77,8 +139,14 @@ def apply_rotation(deg):
     except Exception:
         return False
 
+
 def display_modes():
-    """返回 (当前分辨率, 可用分辨率列表)，取自 xrandr 首个 connected 输出。"""
+    """返回 (当前分辨率, 可用分辨率列表)。"""
+    if KMS:
+        st = kms_status()
+        modes = st.get("modes") or []
+        cur = st.get("resolution") or ""
+        return cur, list(modes)
     name = display_output()
     modes, current = [], ""
     if not name:
@@ -110,8 +178,11 @@ def display_modes():
             current = m
     return current, modes
 
+
 def apply_resolution(res):
-    """应用分辨率：空字符串=显示器自动/最佳；否则必须是 xrandr 可用模式。"""
+    """应用分辨率：空字符串=显示器自动/最佳；否则必须是可用模式。KMS 模式由 Rust 自行重启。"""
+    if KMS:
+        return True
     name = display_output()
     if not name:
         return False
@@ -128,6 +199,7 @@ def apply_resolution(res):
                               stderr=subprocess.DEVNULL, timeout=6).returncode == 0
     except Exception:
         return False
+
 
 def touch_input_names():
     """触摸屏/触控笔在 XInput 中的设备名（按 sysfs 设备名匹配，含 maXTouch 数字器与 Stylus）。"""
@@ -152,7 +224,10 @@ def touch_input_names():
         pass
     return names
 
+
 def apply_touch_rotation(deg):
+    if KMS:
+        return True
     m = X_TOUCH_MATRIX.get(deg)
     if not m:
         return False
@@ -170,6 +245,7 @@ def apply_touch_rotation(deg):
             ok = False
     return ok
 
+
 def backlight_nodes():
     for d in sorted(glob.glob("/sys/class/backlight/*")):
         p = os.path.join(d, "brightness")
@@ -177,7 +253,14 @@ def backlight_nodes():
             return p, os.path.join(d, "max_brightness")
     return "", ""
 
+
 def backlight_pct():
+    if KMS:
+        st = kms_status()
+        try:
+            return int(st.get("brightness") or 0)
+        except Exception:
+            return 0
     p, m = backlight_nodes()
     if not p:
         return 0
@@ -188,7 +271,14 @@ def backlight_pct():
     except Exception:
         return 0
 
+
 def apply_brightness(pct):
+    if KMS:
+        try:
+            pct = max(1, min(100, int(pct)))
+        except Exception:
+            return False
+        return ipc_ok("brightness %d" % pct)
     p, m = backlight_nodes()
     if not p:
         return False
@@ -202,21 +292,30 @@ def apply_brightness(pct):
     except Exception:
         return False
 
+
 def apply_display(cfg):
+    if KMS:
+        return
     apply_resolution(cfg.get("resolution", ""))
     apply_rotation(cfg.get("rotation", 0))
     if cfg.get("brightness", 0) > 0:
         apply_brightness(cfg["brightness"])
 
-# ---------------- 屏幕休眠（DPMS 关屏 + 空闲超时） ----------------
+
+# ---------------- 屏幕休眠（X11: DPMS + 空闲超时；KMS: Rust 负责空闲息屏） ----------------
 def dpms_force(off):
-    """DPMS 立即关屏/开屏；任何 X 输入都会自动唤醒屏幕。"""
+    """关闭/开启屏幕；KMS 模式下由 Rust 输出黑屏，任意输入唤醒。"""
+    if KMS:
+        if off:
+            return ipc_ok("screen_off")
+        return True
     try:
         cmd = ["xset", "dpms", "force", "off" if off else "on"]
         return subprocess.run(cmd, env=dict(os.environ), stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, timeout=3).returncode == 0
     except Exception:
         return False
+
 
 def x_idle_ms():
     """距最近一次 X 输入的空闲毫秒数；xprintidle 不可用时返回 None。"""
@@ -229,8 +328,9 @@ def x_idle_ms():
         pass
     return None
 
+
 def screen_power_loop():
-    """按配置的空闲超时触发 DPMS 关屏；输入唤醒后允许下次再次计时。"""
+    """按配置的空闲超时触发 DPMS 关屏；输入唤醒后允许下次再次计时（仅 X11）。"""
     was_off = False
     warned = False
     while True:
@@ -254,6 +354,7 @@ def screen_power_loop():
         except Exception:
             pass
 
+
 # ---------------- 光线传感器自动亮度 ----------------
 def als_lux():
     """读取 HID 传感器 ALS 的环境光（lux）；找不到传感器返回 None。"""
@@ -274,11 +375,13 @@ def als_lux():
         pass
     return None
 
+
 def lux_to_pct(lux):
     """环境光 → 背光百分比（1→~25%，100→~62%，1000→~85%）。"""
     lux = max(0.0, min(5000.0, float(lux)))
     pct = 15.0 + 70.0 * (math.log10(lux + 1.0) / 3.0)
     return int(max(8, min(100, round(pct))))
+
 
 def brightness_sensor_loop():
     ema = None
@@ -298,7 +401,10 @@ def brightness_sensor_loop():
             ema = float(pct) if ema is None else (ema * 0.7 + pct * 0.3)
             target = int(round(ema))
             now = time.time()
-            if (last_written < 0 or abs(target - last_written) >= 3) and now - last_ts >= 5.0:
+            # KMS 下显示参数变更会重启看板并把亮度重置为配置值：以看板实际亮度为准，偏差达到阈值即重写
+            cur = kms_status().get("brightness") if KMS else None
+            drift = cur is not None and abs(target - int(cur)) >= 3
+            if (last_written < 0 or abs(target - last_written) >= 3 or drift) and now - last_ts >= 5.0:
                 if apply_brightness(target):
                     last_written = target
                     last_ts = now
@@ -306,15 +412,13 @@ def brightness_sensor_loop():
             pass
 
 
-
-# ---------------- 抓帧（scrot，缺则 PIL 兜底） ----------------
+# ---------------- 抓帧（仅 X11；KMS 由 Rust IPC 提供 JPEG） ----------------
 def producer(fps, quality):
     import tempfile
     tmp = os.path.join(tempfile.gettempdir(), "solune_frame_%d.jpg" % os.getpid())
     interval = 1.0 / max(1, fps)
     while True:
-        # 按需抓帧：只有有人请求 frame.jpg（网页镜像/设置页预览）时才截图，
-        # 无人查看时不空转 scrot，避免旧设备白白吃 CPU 让风扇提速。
+        # 按需抓帧：只有有人请求 frame.jpg（网页镜像/设置页预览）时才截图
         with cond:
             while latest["req"] <= latest["done"]:
                 cond.wait(1.0)
@@ -322,12 +426,11 @@ def producer(fps, quality):
         t0 = time.time()
         data = None
         try:
-            # -z：关闭 scrot 每次截图后的 X bell（黑板蜂鸣器“嘀”声）
             subprocess.run(["scrot", "-z", "-o", "-q", str(quality), tmp],
                            env=dict(os.environ), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=5)
         except FileNotFoundError:
-            try:  # 本机无 scrot 时用 PIL（X11）；fnOS 仍走 scrot
+            try:  # 本机无 scrot 时用 PIL（X11）
                 from PIL import ImageGrab
                 ImageGrab.grab(xdisplay=DISPLAY).convert("RGB").save(
                     tmp, "JPEG", quality=quality)
@@ -350,12 +453,14 @@ def producer(fps, quality):
         if dt < interval:
             time.sleep(interval - dt)
 
+
 def xdo(args):
     try:
         subprocess.Popen(["xdotool"] + args, env=dict(os.environ),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
+
 
 HTML = r"""<!doctype html>
 <html lang="zh-CN"><head>
@@ -373,7 +478,7 @@ html,body{margin:0;height:100%;background:#0b1020;overflow:hidden}
 <script>
 (function(){
   var VW=__VW__, VH=__VH__;
-  // 资源基址：把当前页面当作目录（兼容带/不带尾斜杠，以及 /cgi/ThirdParty/.../index.cgi 前缀）
+  // 资源基址：把当前页面当作目录（兼容带/不带尾斜杠，以及统一网关前缀）
   var ROOT = location.pathname;
   if (ROOT.charAt(ROOT.length-1) !== '/') ROOT = ROOT.replace(/[^/]*$/, '');
   var wrap=document.getElementById('wrap'), v=document.getElementById('v');
@@ -416,10 +521,12 @@ html,body{margin:0;height:100%;background:#0b1020;overflow:hidden}
 </body></html>"""
 
 
-
 class Handler(core.SettingsHandler):
     protocol_version = "HTTP/1.1"
-    def log_message(self, *a): pass
+
+    def log_message(self, *a):
+        pass
+
     def _send(self, code, ctype, body, extra=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -433,18 +540,76 @@ class Handler(core.SettingsHandler):
             self.wfile.write(body)
         except Exception:
             pass
+
     def _json(self, code, obj):
         self._send(code, "application/json; charset=utf-8",
                    json.dumps(obj, ensure_ascii=False).encode("utf-8"))
-    def _loopback(self):
-        return self.client_address[0] in ("127.0.0.1", "::1")
+
+    def _strip_prefix(self):
+        """统一网关可能带前缀转发；本地直连时可能已经剥掉，两种都兼容。"""
+        if not GATEWAY_PREFIX:
+            return
+        u = urllib.parse.urlsplit(self.path)
+        path = u.path
+        if path == GATEWAY_PREFIX:
+            path = "/"
+        elif path.startswith(GATEWAY_PREFIX + "/"):
+            path = path[len(GATEWAY_PREFIX):] or "/"
+        else:
+            return
+        self.path = urllib.parse.urlunsplit(("", "", path, u.query, ""))
 
     def mirror_html(self):
-        return HTML.replace("__VW__", str(VW)).replace("__VH__", str(VH)).encode()
+        vw, vh = VW, VH
+        if KMS:
+            st = kms_status()
+            try:
+                vw = int(st.get("frame_w") or vw)
+                vh = int(st.get("frame_h") or vh)
+            except Exception:
+                pass
+        body = HTML.replace("__VW__", str(vw)).replace("__VH__", str(vh)).encode()
+        self._send(200, "text/html; charset=utf-8", body)
+
+    def _kms_frame(self):
+        r = ipc("frame")
+        if r and r.startswith("ok"):
+            try:
+                with open(FRAME_FILE, "rb") as f:
+                    data = f.read()
+                if data[:2] == b"\xff\xd8":
+                    with frame_lock:
+                        latest["jpeg"] = data
+                    self._send(200, "image/jpeg", data)
+                    return
+            except Exception:
+                pass
+        with frame_lock:
+            j = latest["jpeg"]
+        if j:
+            self._send(200, "image/jpeg", j)
+        else:
+            self._send(503, "text/plain; charset=utf-8", b"no frame yet")
 
     def do_GET(self):
+        self._strip_prefix()
         p = urllib.parse.urlparse(self.path).path
+        if p.endswith("/ping") or p.endswith("/healthz"):
+            self._send(200, "text/plain", b"ok")
+            return
+        # 统一网关模式下，镜像页/预览帧也要求管理员（non-gateway 的 X11 模式保持原行为）
+        if self._gateway_mode() and not self._allowed_read():
+            self._json(403, {"ok": False, "error": "需要管理员权限"})
+            return
+        if KMS and p in ("", "/", "/index.html"):
+            # 统一网关入口（/app/solune）直接进入设置页；镜像页在 /app/solune/mirror
+            loc = (GATEWAY_PREFIX.rstrip("/") + "/settings") if GATEWAY_PREFIX else "/settings"
+            self._send(302, "text/plain; charset=utf-8", b"", {"Location": loc})
+            return
         if p.endswith("/frame.jpg") or p.endswith("/frame"):
+            if KMS:
+                self._kms_frame()
+                return
             with cond:
                 latest["req"] += 1
                 need = latest["req"]
@@ -457,12 +622,16 @@ class Handler(core.SettingsHandler):
                     cond.wait(left)
                 j = latest["jpeg"]
             if j is None:
-                self._send(503, "text/plain; charset=utf-8", b"no frame yet"); return
-            self._send(200, "image/jpeg", j); return
+                self._send(503, "text/plain; charset=utf-8", b"no frame yet")
+                return
+            self._send(200, "image/jpeg", j)
+            return
         super().do_GET()
 
     def on_config_saved(self, old_cfg, new_cfg):
-        """保存后把显示变更应用到实体屏（恢复旧版内联行为）"""
+        """保存后把显示变更应用到实体屏（KMS 由 Rust 配置热读自行处理）"""
+        if KMS:
+            return
         try:
             if new_cfg.get("resolution", "") != old_cfg.get("resolution", ""):
                 apply_resolution(new_cfg.get("resolution", ""))
@@ -474,17 +643,24 @@ class Handler(core.SettingsHandler):
             pass
 
     def config_extra(self):
-        """GET /api/config 的平台附加字段：实体屏当前背光百分比"""
+        """GET /api/config 的平台附加字段：实体屏当前背光百分比 / 模式列表"""
         cur, modes = display_modes()
         return {"display": {"brightness": backlight_pct(), "resolution": cur, "modes": modes}}
 
     def screen_off(self):
-        """关闭实体屏（DPMS off），轻触屏幕或点击预览即可唤醒"""
+        """关闭实体屏；轻触屏幕或点击预览即可唤醒"""
         return dpms_force(True)
 
     def ui_close(self):
-        """关闭本项目界面显示：稍后停止 fnOS 应用，屏幕回到系统默认显示（VT1）。
-        延迟执行是为了先让 /api/ui/close 的 HTTP 响应返回；应用停止后可在应用中心重新启动。"""
+        """关闭本项目界面显示：KMS 下通知 Rust 退出并恢复控制台，再退出本进程。"""
+        if KMS:
+            ok = ipc_ok("quit")
+            if ok:
+                def _bye():
+                    time.sleep(0.4)
+                    os._exit(0)
+                threading.Thread(target=_bye, daemon=True).start()
+            return ok
         try:
             subprocess.Popen(
                 ["bash", "-c", "sleep 1; /usr/local/bin/appcenter-cli stop solune"],
@@ -497,16 +673,41 @@ class Handler(core.SettingsHandler):
             return False
 
     def do_POST(self):
-        u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+        self._strip_prefix()
+        # 统一网关模式下所有 POST 都是写操作：与 do_GET 一样先统一要求管理员，
+        # 避免非接口路径落到镜像页兜底；此时未读请求体，关闭连接以免后续请求错位
+        if self._gateway_mode() and not self._allowed_write():
+            self.close_connection = True
+            self._json(403, {"ok": False, "error": "需要管理员权限"})
+            return
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
         if u.path.endswith("/input"):
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"})
+                return
             t = q.get("t", ["tap"])[0]
-            try: x = int(q.get("x",["0"])[0]); y = int(q.get("y",["0"])[0])
-            except Exception: x = y = 0
+            try:
+                x = int(q.get("x", ["0"])[0])
+                y = int(q.get("y", ["0"])[0])
+            except Exception:
+                x = y = 0
+            if KMS:
+                if t not in ("tap", "down", "move", "up", "wheel"):
+                    self._send(400, "text/plain; charset=utf-8", b"bad input type")
+                    return
+                try:
+                    n = int(q.get("s", ["0"])[0])
+                except Exception:
+                    n = 0
+                ipc("input %s %d %d %d" % (t, x, y, n))
+                self._send(204, "text/plain", b"")
+                return
             if t == "wheel":
-                # 滚轮注入：先移指针到目标点（滚轮作用于指针下窗口），再 click 4/5；
-                # s=步数，正=向下滚，负=向上滚；无按下态，卡片上也能滚
-                try: n = int(q.get("s", ["0"])[0])
-                except Exception: n = 0
+                try:
+                    n = int(q.get("s", ["0"])[0])
+                except Exception:
+                    n = 0
                 if n:
                     cmd = ["mousemove", str(x), str(y)]
                     for _ in range(min(abs(n), 12)):
@@ -515,22 +716,38 @@ class Handler(core.SettingsHandler):
                 self._send(204, "text/plain", b"")
                 return
             if x >= 0 and y >= 0:
-                if t == "down": xdo(["mousemove", str(x), str(y), "mousedown", "1"])
-                elif t == "move": xdo(["mousemove", str(x), str(y)])
-                elif t == "up": xdo(["mousemove", str(x), str(y), "mouseup", "1"])
-                else: xdo(["mousemove", str(x), str(y), "click", "1"])
+                if t == "down":
+                    xdo(["mousemove", str(x), str(y), "mousedown", "1"])
+                elif t == "move":
+                    xdo(["mousemove", str(x), str(y)])
+                elif t == "up":
+                    xdo(["mousemove", str(x), str(y), "mouseup", "1"])
+                else:
+                    xdo(["mousemove", str(x), str(y), "click", "1"])
             else:
                 xdo(["mouseup", "1"])
             self._send(204, "text/plain", b"")
             return
         super().do_POST()
 
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
+
+class KmsServer(ThreadingMixIn, UnixStreamServer):
+    daemon_threads = True
+
+
 def main():
-    global VW, VH, DISPLAY
+    global VW, VH, DISPLAY, KMS, IPC_SOCK, FRAME_FILE, GATEWAY_PREFIX, WEB_SOCK
     ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", default=os.environ.get("SOLUNE_DISPLAY_MODE", "auto"),
+                    choices=["auto", "kms", "x11"])
+    ap.add_argument("--ipc", default="")
+    ap.add_argument("--frame-file", default="")
+    ap.add_argument("--sock", default="")
+    ap.add_argument("--gateway-prefix", default="")
     ap.add_argument("--display", default=os.environ.get("DISPLAY", ":99"))
     ap.add_argument("--size", default="1366x768")
     ap.add_argument("--port", type=int, default=6080)
@@ -538,16 +755,76 @@ def main():
     ap.add_argument("--fps", type=int, default=10)
     ap.add_argument("--quality", type=int, default=70)
     a = ap.parse_args()
+
+    if a.ipc:
+        IPC_SOCK = a.ipc
+    if a.frame_file:
+        FRAME_FILE = a.frame_file
+    if a.sock:
+        WEB_SOCK = a.sock
+    if a.gateway_prefix:
+        GATEWAY_PREFIX = a.gateway_prefix
+    if a.mode == "kms":
+        KMS = True
+    elif a.mode == "auto":
+        KMS = (os.environ.get("SOLUNE_DISPLAY_MODE") == "kms" or bool(IPC_SOCK) or bool(WEB_SOCK))
+    else:
+        KMS = False
+    if KMS:
+        os.environ["SOLUNE_GATEWAY_PREFIX"] = GATEWAY_PREFIX
+        os.environ["SOLUNE_WEB_SOCKET"] = WEB_SOCK
+
+    try:
+        VW, VH = [int(v) for v in a.size.lower().split("x")]
+    except Exception:
+        VW, VH = 1366, 768
+
+    if KMS:
+        st = kms_status()
+        if st:
+            try:
+                VW = int(st.get("frame_w") or VW)
+                VH = int(st.get("frame_h") or VH)
+            except Exception:
+                pass
+        threading.Thread(target=brightness_sensor_loop, daemon=True).start()
+        if not WEB_SOCK:
+            print("solune-web: KMS 模式需要 --sock 或 SOLUNE_WEB_SOCKET", file=sys.stderr, flush=True)
+            sys.exit(1)
+        parent = os.path.dirname(WEB_SOCK)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        try:
+            if os.path.exists(WEB_SOCK):
+                os.unlink(WEB_SOCK)
+        except OSError:
+            pass
+        # bind 发生在构造函数内：创建前收紧 umask，避免 socket 先以默认权限暴露再 chmod
+        old_umask = os.umask(0o077)
+        try:
+            httpd = KmsServer(WEB_SOCK, Handler)
+        finally:
+            os.umask(old_umask)
+        try:
+            os.chmod(WEB_SOCK, 0o600)
+        except OSError:
+            pass
+        print("solune-web: KMS gateway socket=%s prefix=%s ipc=%s frame=%dx%d" % (
+            WEB_SOCK, GATEWAY_PREFIX, IPC_SOCK, VW, VH), flush=True)
+        httpd.serve_forever()
+        return
+
     DISPLAY = a.display
     os.environ["DISPLAY"] = a.display
-    VW, VH = [int(v) for v in a.size.lower().split("x")]
     apply_display(core.read_cfg())
     threading.Thread(target=producer, args=(a.fps, a.quality), daemon=True).start()
     threading.Thread(target=brightness_sensor_loop, daemon=True).start()
     threading.Thread(target=screen_power_loop, daemon=True).start()
     httpd = Server((a.bind, a.port), Handler)
-    print(f"solune-web on {a.bind}:{a.port} disp={a.display} size={a.size} fps={a.fps} (jpeg-poll, settings ok)", flush=True)
+    print(f"solune-web on {a.bind}:{a.port} disp={a.display} size={a.size} fps={a.fps} (jpeg-poll, settings ok)",
+          flush=True)
     httpd.serve_forever()
+
 
 if __name__ == "__main__":
     main()
