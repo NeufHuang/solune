@@ -1,44 +1,95 @@
-# 昼夕 Solune · fnOS 应用（.fpk，无 VNC）
+# 昼夕 Solune · fnOS 应用包
 
-在 fnOS 里安装后：**设备屏全屏显示昼夕**；同时在 **fnOS 桌面打开一个窗口**（iframe）里也能看到并点按同一块屏。
+在 fnOS 应用中心安装后：**内置屏直接全屏显示昼夕**（无 Xorg、无 openbox），fnOS 桌面里的应用图标通过**统一网关**打开设置页（`/app/solune/settings`），设置页右侧是实体屏的实时预览，可点按/拖动/滚轮操作。
 
 ```
-实体屏:  Xorg(:1/vt2) + openbox + solune 全屏
-网页端:  同一块 :1 --scrot 逐帧--> MJPEG(:6080) --> <img>；点击/拖动 --> xdotool --> :1
+看板进程  Rust + Slint 软件渲染 ──DRM dumb buffer + page flip──> 内置屏
+          │  Unix Socket（input/frame/brightness/screen_off/status/quit）
+网页进程  Python（设置页 + 预览 + HA 令牌接口）──Unix Socket──> fnOS 统一网关 /app/solune
 ```
-单一实例、单块屏；网页只是镜像 + 输入回灌，完全不用 VNC / x11vnc / Xvfb / websockify。
 
-## 依赖（fnOS 基本自带）
-- `Xorg` `xinit` `openbox` `xdotool` `scrot` `python3`
-- `ffmpeg` 的 x11grab 在部分 fnOS 镜像未编译，抓帧改用 `scrot`（JPG，~30ms/帧）
-- 安装时 `cmd/install_init` 对缺失项 `apt-get install`（失败不阻断）
+## 权限与运行身份
 
-## 运行（run-as: root）
-- `cmd/main start`：停掉旧 `solune-kiosk` → `xinit` 起 `X :1 vt2`(Xorg) + openbox + solune；再起 `mjpeg_ui.py`(:6080)
-- `cmd/main stop`：杀进程 + `chvt 1` 回到控制台
-- 日志：`/var/apps/solune/var/info.log`
+- `config/privilege`：`run-as=package`，专用用户 `solune`，附加组 `video`（访问 `/dev/dri/card*`）与 `input`（访问 `/dev/input/event*`）。
+- 不再需要 root；任何场景都不执行 `systemctl` / `chvt` / `pkill Xorg` / `apt-get`。
+- 内置屏输出由看板进程自己通过 DRM/KMS 完成（dumb buffer），不写 `/dev/fb0`，也不与 Xorg 抢 VT。
+- 灯光传感器自动亮度读取只读 sysfs；调光由看板在输出时按软件亮度系数完成（系统背光 sysfs 无写权限）。
 
-## 数据目录（TRIM_PKGVAR = /var/apps/solune/var）
-- `ha_refresh_token`：安装时从 `/opt/kiosk/ha_refresh_token` 复制
-- `kiosk_hosts` 默认 `fnOS本机|http://127.0.0.1:61208`
-- `kiosk_hidden`：设备页隐藏清单（安装时播种）
-- 设备页自动隐藏 `unavailable/unknown`
+## 目录与数据
 
-## 入口
-- `app/ui/config`：`type=iframe`、`port=6080`、`url=/`
-- `mjpeg_ui.py` 绑 `127.0.0.1:6080`，交给 fnOS 网关反代（与 Home Assistant 同款端口入口）
+| 内容 | 路径 |
+| --- | --- |
+| 程序 | `$TRIM_APPDEST/server/`（`solune` 看板二进制、`mjpeg_ui.py`、设置页文件） |
+| 数据 | `$TRIM_PKGVAR/`（`solune.json`、`kiosk_hosts`、`kiosk_favorites`、`kiosk_hidden`、`ha_refresh_token`、`run/`） |
+| 网关 Socket | `$TRIM_APPDEST/app.sock`（0600，由统一网关转发） |
+| IPC Socket | `$TRIM_PKGVAR/run/solune.sock`（0600，仅本机同一用户） |
+| 日志 | `$TRIM_PKGVAR/info.log` |
+| 预览帧 | `$TRIM_PKGVAR/run/frame.jpg`（原子替换） |
 
-## 构建（关键：glibc 必须 ≤ fnOS 的 2.36）
-在较新 glibc 环境编出的二进制在 fnOS 上会 `GLIBC_2.39 not found`。需用 **fnOS 自带 `rust:bookworm` 容器**编译：
+- 安装/升级回调负责：准备数据目录并播种默认 `kiosk_hosts` / `kiosk_hidden`。不迁移旧版（1.8.x 及更早）数据：升级请在卸载旧版时一并删除应用数据后再安装。
+- 设置页「设备名单」里的 **HA 长期访问令牌**只写不读：`GET /api/token` 只返回是否已配置，`POST /api/token` 原子写入 `ha_refresh_token`（600），不会回显或写日志。保存后立即清空 HA access token 缓存，下一次请求重新换取。
+- 卸载默认保留数据目录；需要清空时由用户在应用中心删除应用数据。
+
+## 网关入口与鉴权
+
+- `app/ui/config`：`gatewayPrefix=/app/solune`、`gatewaySocket=app.sock`、`url=/app/solune`。打开桌面入口会 302 到 `/app/solune/settings`（设置页）；镜像页（全屏预览+输入）在 `/app/solune/mirror`。
+- `manifest` 不声明 `service_port`，不再监听 TCP 端口（旧版 6080 已移除）。
+- 网关转发时携带 `X-Trim-Userid` / `X-Trim-Isadmin` / `X-Trim-Username`。应用侧校验：
+  - 所有管理页面与接口（设置页、配置/实体/主机/令牌状态、镜像页、预览帧）在网关模式下都要求 `X-Trim-Userid` 为合法 UID 且 `X-Trim-Isadmin: true`；`app/ui/config` 的 `allUsers=false`，普通 NAS 用户不显示入口。
+  - 所有写操作（`POST /api/config`、`/api/hosts`、`/api/token`、`/api/ui/close`、`/api/screen/off`、`/input`）同样要求管理员。
+  - 不在网关模式下（旧 X11 部署）：管理接口与网页输入回灌（`/input`）仅本机回环可访问，镜像页/预览帧仍可被局域网浏览器查看。
+- 网关 Socket 权限 600、属主为包用户；只有 root 运行的 fnOS 网关与本应用进程可连接，本机其他用户无法伪造身份头。
+
+## 显示与输入
+
+- DRM 输出：取第一个 connected 且带模式的输出（eDP 等），创建两个 dumb buffer 双缓冲 + page flip；启动时选择模式优先级：配置 `resolution` 匹配项 → 当前 CRTC 模式 → preferred → 第一个。
+- 旋转 0/90/180/270：界面始终按逻辑方向渲染（90/270 时逻辑宽高与物理宽高互换），输出时旋转并写入物理帧缓冲；触摸/触控笔坐标按相反变换映射回逻辑坐标；鼠标相对位移按旋转轴换算。
+- 旋转或分辨率变化：配置文件热读发现变化后，看板进程 re-exec 自身重新初始化 KMS（保留当前页），不打断网页进程，IPC 短暂断开由 Python 重试/缓存。
+- 输入：`libinput`（path 模式，不依赖 udev/libseat）扫描 `/dev/input/event*`，启动后每 5 秒重扫一次，之后接入的鼠标/键盘也能使用；触摸走 Slint 触摸事件，触摸板/鼠标走指针事件；滚轮与网页 `wheel` 命令按 60px/格换算。
+- 屏幕：`screen_timeout>0` 时看板在空闲超时后输出黑屏；任意触摸/键鼠/网页输入唤醒（唤醒的第一下不传给界面，避免误触）。设置页「关闭屏幕」发送 `screen_off`。
+- 亮度：配置 `brightness` 1–100（0 视为 100），输出时按系数调光；自动亮度线程读取 ALS 后通过 IPC 更新，开启自动亮度时以环境光写入的值为准，配置亮度不再覆盖；JPEG 预览保持原色。
+- 退出：`cmd/main stop` 先停网页进程再向后看板进程发 SIGTERM，看板恢复原始 CRTC（控制台回到系统显示）后退出；`/api/ui/close` 走同一路径。注意：应用以 package 用户运行时无法调用 root 的 `appcenter-cli` 更新应用中心状态，使用「关闭界面」后应用中心可能仍显示运行中；在应用中心点一次「停止」再「启动」即可恢复（进程本身已退出并已还回控制台）。
+
+## 相册目录授权
+
+`manifest` 设置 `disable_authorization_path=false`，用户可在 fnOS 应用设置里授权目录。看板检测到 fnOS 环境变量（`TRIM_PKGVAR`/`TRIM_APPDEST`/`TRIM_DATA_ACCESSIBLE_PATHS`/`TRIM_DATA_SHARE_PATHS`）时，相册目录经 `canonicalize` 后必须位于 `TRIM_DATA_ACCESSIBLE_PATHS`、`TRIM_DATA_SHARE_PATHS` 或应用自身目录（`TRIM_PKGVAR`、`TRIM_APPDEST`）之内，按完整目录边界判断并拒绝符号链接逃逸；未授权的目录不会读取。主线桌面构建没有这些变量，行为不变。
+
+## 构建
+
+### 1. 看板二进制（必须 `--features kms`，glibc ≤ 2.36）
+
+在较新 glibc 环境编译的产物无法在 fnOS 运行。使用 fnOS 上的 `rust:bookworm` 容器构建（需要 `libinput-dev`，因为 `libinput` 链接名只有开发包才提供）：
+
 ```bash
-# 在 fnOS 上：把源码 tar 传上去后在容器内 cargo build --release
-sudo docker run --rm -v /tmp/solune-build:/src -w /src rust:bookworm bash -c \
-  'printf "[source.crates-io]\nreplace-with=\"rs\"\n[source.rs]\nregistry=\"sparse+https://rsproxy.cn/index/\"\n" > /usr/local/cargo/config.toml && cargo build --release'
-# 产物 glibc ≤2.35，拷回本地 app/server/solune
+# 在 fnOS 上（源码目录打包后放到 /tmp/solune-build）
+sudo docker run --rm -v /tmp/solune-build:/src -w /src rust:bookworm bash -c '
+  apt-get update && apt-get install -y --no-install-recommends libinput-dev libudev-dev libxkbcommon-dev pkg-config libdrm-dev &&
+  printf "[source.crates-io]\nreplace-with=\"rs\"\n[source.rs]\nregistry=\"sparse+https://rsproxy.cn/index/\"\n" > /usr/local/cargo/config.toml &&
+  cargo build --release --features kms'
+# 产物 target/release/solune 需要运行时库：libinput.so.10（fnOS 自带）、glibc 2.36 以内
 ```
-打包：`bash build.sh`（SOLUNE_BIN 指向 fnOS 兼容二进制）。
 
-## 已知
-- 实体屏会话占用 vt2；停止应用会 `chvt 1` 回控制台。
-- 应用与旧的 `solune-kiosk.service` 二选一，建议 `systemctl disable --now solune-kiosk` 以免两套 X 并存。
-- solune 的 `xdg desktop settings` 警告无害（root 无 session bus）。
+> 主线桌面构建仍是不带 feature 的 `cargo build --release`（winit/X11），不受影响。
+
+### 2. 打包（正式上架必须签名）
+
+```bash
+# 私钥不进仓库
+openssl req -new -newkey rsa:2048 -nodes -keyout developer.key -out developer.csr \
+  -subj "/CN=fnOS Development/O=fnOS/OU=P1"
+fnpack cert import -key ./developer.key -crt ./developer.crt
+fnpack cert status
+
+SOLUNE_BIN=/path/to/solune ./build.sh   # 默认执行签名构建 fnpack build
+# 仅本地测试：SOLUNE_NOSIGN=1 ./build.sh
+```
+
+`build.sh` 会把 `../webui/{settings.html,settings.js,solune_settings_core.py}` 拷入 `app/server/`，用 `SOLUNE_BIN` 替换看板二进制，然后 `fnpack build`。未签名包不能提交应用中心。
+
+## 排错
+
+- 启动失败时 `cmd/main` 把原因写入 `TRIM_TEMP_LOGFILE` 并记 `$TRIM_PKGVAR/info.log`；看板显示初始化失败的原因也会写到 `$TRIM_PKGVAR/run/error.txt`，其余运行期错误见 `info.log`。
+- 看板日志里 `已接入 N 个输入设备` 表示 libinput 正常；`无法打开输入设备 …` 多为应用未加入 `input` 组或设备权限变化。
+- `无法初始化 KMS 显示输出` 多为应用未加入 `video` 组，或内置屏正被 Xorg/其他显示服务占用（DRM master 被抢）。
+- 网关 403：确认请求来自 fnOS 统一网关（带 `X-Trim-Userid`），写操作需要管理员。
+- 网关 502/404：确认 `$TRIM_APPDEST/app.sock` 存在且属主为 `solune`、权限 600；`cmd/main status` 返回 0 表示看板与网页两个进程均在。
