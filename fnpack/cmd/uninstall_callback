@@ -1,3 +1,23 @@
 #!/bin/bash
 # 卸载后：用户数据默认由 fnOS 的应用数据保留策略处理，这里不做删除。
+# 安装时若以 root 写过背光权限规则（cmd/backlight_perms.sh），这里一并清理并恢复面板节点默认权限；
+# 以 package 用户安装时规则由管理员手工执行，卸载也需管理员手动执行（或删除那两份文件）。
+set +e
+if [ "$(id -u)" = "0" ]; then
+  rm -f /etc/udev/rules.d/99-solune-backlight.rules /etc/tmpfiles.d/solune-backlight.conf
+  if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload >/dev/null 2>&1
+    udevadm settle >/dev/null 2>&1
+  fi
+  # 恢复 sysfs 默认权限（root:root 0644）
+  for d in /sys/class/backlight/*; do
+    [ -f "$d/brightness" ] || continue
+    chown root:root "$d/brightness" 2>/dev/null
+    chmod 644 "$d/brightness" 2>/dev/null
+    if [ -f "$d/bl_power" ]; then
+      chown root:root "$d/bl_power" 2>/dev/null
+      chmod 644 "$d/bl_power" 2>/dev/null
+    fi
+  done
+fi
 exit 0
