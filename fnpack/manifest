@@ -1,14 +1,14 @@
 appname               = solune
 version               = 1.8.1
 display_name          = 昼夕 Solune
-desc                  = 家庭中控看板：内置屏全屏运行昼夕（时钟 / 天气 / 农历 / Home Assistant 设备控制 / 资源监控 / 相册），以专用应用用户通过 KMS 直接输出到内置屏（无需 root / Xorg）；fnOS 桌面统一网关打开设置页，可调节屏显内容与屏幕参数，并在设置页配置 Home Assistant 长期访问令牌。支持轻量 Agent（Beszel 协议）与 Beszel 官方 ssh 直连两种资源主机数据源。
+desc                  = 家庭中控看板：直驱设备所接显示屏（内置屏或 HDMI/DP 外接屏，无需 root / Xorg）全屏运行昼夕（时钟 / 天气 / 农历 / Home Assistant 设备控制 / 资源监控 / 相册）；fnOS 桌面统一网关打开设置页，可调节屏显内容与屏幕参数，并在设置页配置 Home Assistant 长期访问令牌。支持轻量 Agent（Beszel 协议）与 Beszel 官方 ssh 直连两种资源主机数据源。
 platform              = x86
 source                = thirdparty
 maintainer            = NeufHuang
 maintainer_url        = https://github.com/NeufHuang/solune
 distributor           = NeufHuang
 distributor_url       = https://github.com/NeufHuang/solune
-os_min_version        = 1.2.1200
+os_min_version        = 1.2.1202
 desktop_uidir         = ui
 desktop_applaunchname = solune.Application
 checkport             = false

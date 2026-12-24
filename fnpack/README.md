@@ -1,9 +1,9 @@
 # 昼夕 Solune · fnOS 应用包
 
-在 fnOS 应用中心安装后：**内置屏直接全屏显示昼夕**（无 Xorg、无 openbox），fnOS 桌面里的应用图标通过**统一网关**打开设置页（`/app/solune/settings`），设置页右侧是实体屏的实时预览，可点按/拖动/滚轮操作。
+在 fnOS 应用中心安装后：**所接显示屏（内置屏或 HDMI/DP 外接屏）直接全屏显示昼夕**（无 Xorg、无 openbox），fnOS 桌面里的应用图标通过**统一网关**打开设置页（`/app/solune/settings`），设置页右侧是实体屏的实时预览，可点按/拖动/滚轮操作。
 
 ```
-看板进程  Rust + Slint 软件渲染 ──DRM dumb buffer + page flip──> 内置屏
+看板进程  Rust + Slint 软件渲染 ──DRM dumb buffer + page flip──> 所接显示屏
           │  Unix Socket（input/frame/brightness/screen_off/status/quit）
 网页进程  Python（设置页 + 预览 + HA 令牌接口）──Unix Socket──> fnOS 统一网关 /app/solune
 ```
@@ -12,7 +12,7 @@
 
 - `config/privilege`：`run-as=package`，专用用户 `solune`，附加组 `video`（访问 `/dev/dri/card*`）与 `input`（访问 `/dev/input/event*`）。
 - 不再需要 root；任何场景都不执行 `systemctl` / `chvt` / `pkill Xorg` / `apt-get`。
-- 内置屏输出由看板进程自己通过 DRM/KMS 完成（dumb buffer），不写 `/dev/fb0`，也不与 Xorg 抢 VT。
+- 显示屏输出由看板进程自己通过 DRM/KMS 完成（dumb buffer），不写 `/dev/fb0`，也不与 Xorg 抢 VT。
 - 灯光传感器自动亮度读取只读 sysfs；调光由看板在输出时按软件亮度系数完成（系统背光 sysfs 无写权限）。
 
 ## 目录与数据
@@ -32,7 +32,7 @@
 
 ## 网关入口与鉴权
 
-- `app/ui/config`：`gatewayPrefix=/app/solune`、`gatewaySocket=app.sock`、`url=/app/solune`。打开桌面入口会 302 到 `/app/solune/settings`（设置页）；镜像页（全屏预览+输入）在 `/app/solune/mirror`。
+- `app/ui/config`：`gatewayPrefix=/app/solune`、`gatewaySocket=app.sock`、`url=/app/solune`、`allUsers=false` + `control.accessPerm=readonly`（官方文档对"仅管理员可见"的标准写法，普通用户不显示入口）。打开桌面入口会 302 到 `/app/solune/settings`（设置页）；镜像页（全屏预览+输入）在 `/app/solune/mirror`。
 - `manifest` 不声明 `service_port`，不再监听 TCP 端口（旧版 6080 已移除）。
 - 网关转发时携带 `X-Trim-Userid` / `X-Trim-Isadmin` / `X-Trim-Username`。应用侧校验：
   - 所有管理页面与接口（设置页、配置/实体/主机/令牌状态、镜像页、预览帧）在网关模式下都要求 `X-Trim-Userid` 为合法 UID 且 `X-Trim-Isadmin: true`；`app/ui/config` 的 `allUsers=false`，普通 NAS 用户不显示入口。
@@ -42,7 +42,7 @@
 
 ## 显示与输入
 
-- DRM 输出：取第一个 connected 且带模式的输出（eDP 等），创建两个 dumb buffer 双缓冲 + page flip；启动时选择模式优先级：配置 `resolution` 匹配项 → 当前 CRTC 模式 → preferred → 第一个。
+- DRM 输出：取第一个 connected 且带模式的输出；内置屏未接（如合盖台式机接 HDMI/DP 外接屏）时输出到外接屏。内置与外接**同时**连接时，落点取决于内核枚举顺序，暂不支持指定。创建两个 dumb buffer 双缓冲 + page flip；启动时选择模式优先级：配置 `resolution` 匹配项 → 当前 CRTC 模式 → preferred → 第一个。
 - 旋转 0/90/180/270：界面始终按逻辑方向渲染（90/270 时逻辑宽高与物理宽高互换），输出时旋转并写入物理帧缓冲；触摸/触控笔坐标按相反变换映射回逻辑坐标；鼠标相对位移按旋转轴换算。
 - 旋转或分辨率变化：配置文件热读发现变化后，看板进程 re-exec 自身重新初始化 KMS（保留当前页），不打断网页进程，IPC 短暂断开由 Python 重试/缓存。
 - 输入：`libinput`（path 模式，不依赖 udev/libseat）扫描 `/dev/input/event*`，启动后每 5 秒重扫一次，之后接入的鼠标/键盘也能使用；触摸走 Slint 触摸事件，触摸板/鼠标走指针事件；滚轮与网页 `wheel` 命令按 60px/格换算。
@@ -90,6 +90,6 @@ SOLUNE_BIN=/path/to/solune ./build.sh   # 默认执行签名构建 fnpack build
 
 - 启动失败时 `cmd/main` 把原因写入 `TRIM_TEMP_LOGFILE` 并记 `$TRIM_PKGVAR/info.log`；看板显示初始化失败的原因也会写到 `$TRIM_PKGVAR/run/error.txt`，其余运行期错误见 `info.log`。
 - 看板日志里 `已接入 N 个输入设备` 表示 libinput 正常；`无法打开输入设备 …` 多为应用未加入 `input` 组或设备权限变化。
-- `无法初始化 KMS 显示输出` 多为应用未加入 `video` 组，或内置屏正被 Xorg/其他显示服务占用（DRM master 被抢）。
+- `无法初始化 KMS 显示输出` 多为应用未加入 `video` 组，或目标屏幕正被 Xorg/其他显示服务占用（DRM master 被抢）。
 - 网关 403：确认请求来自 fnOS 统一网关（带 `X-Trim-Userid`），写操作需要管理员。
 - 网关 502/404：确认 `$TRIM_APPDEST/app.sock` 存在且属主为 `solune`、权限 600；`cmd/main status` 返回 0 表示看板与网页两个进程均在。

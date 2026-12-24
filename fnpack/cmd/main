@@ -123,7 +123,7 @@ start_app() {
   if [ "$ready" != "1" ]; then
     stop_pid "$rpid"
     rm -f "$PID_SOLUNE"
-    fail_msg "启动失败：看板进程未在 12 秒内就绪（IPC $IPC_SOCK 未创建）。请检查日志 $LOG_FILE，或确认内置屏未被其他显示服务占用。"
+    fail_msg "启动失败：看板进程未在 12 秒内就绪（IPC $IPC_SOCK 未创建）。请检查日志 $LOG_FILE，或确认所接显示屏未被其他显示服务占用。"
     return 1
   fi
 

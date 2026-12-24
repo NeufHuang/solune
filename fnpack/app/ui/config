@@ -8,7 +8,10 @@
             "gatewayPrefix": "/app/solune",
             "gatewaySocket": "app.sock",
             "url": "/app/solune",
-            "allUsers": false
+            "allUsers": false,
+            "control": {
+                "accessPerm": "readonly"
+            }
         }
     }
 }
