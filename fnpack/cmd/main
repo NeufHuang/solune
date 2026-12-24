@@ -58,6 +58,7 @@ export_vars() {
   export SOLUNE_IPC_SOCK="$IPC_SOCK"
   export SOLUNE_FRAME_FILE="$FRAME_FILE"
   export SOLUNE_ERROR_FILE="$ERROR_FILE"
+  export SOLUNE_PID_FILE="$PID_SOLUNE"
   export SOLUNE_CONFIG_FILE="${SOLUNE_CONFIG_FILE:-$VAR/solune.json}"
   export SOLUNE_FAVORITES_FILE="${SOLUNE_FAVORITES_FILE:-$VAR/kiosk_favorites}"
   export SOLUNE_HIDDEN_FILE="${SOLUNE_HIDDEN_FILE:-$VAR/kiosk_hidden}"
@@ -78,7 +79,9 @@ start_app() {
   local old_d old_w
   old_d="$(read_pid "$PID_SOLUNE")"
   old_w="$(read_pid "$PID_WEB")"
-  if alive_pid "$old_d" && alive_pid "$old_w"; then
+  # 两个进程都活着、且 IPC/网关 Socket 仍在才算真正在跑：
+  # 半启动或旧 Socket 残留时会误判“已在运行”，导致应用中心点击启动无效。
+  if alive_pid "$old_d" && alive_pid "$old_w" && [ -S "$IPC_SOCK" ] && [ -S "$WEB_SOCK" ]; then
     log_msg "already running"
     return 0
   fi

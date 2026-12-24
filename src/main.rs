@@ -2201,6 +2201,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &c0.resolution,
             &c0.screen,
             c0.brightness,
+            c0.auto_brightness,
             c0.screen_timeout,
         ) {
             eprintln!("solune: {e}");

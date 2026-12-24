@@ -99,8 +99,10 @@ input[type=range]{flex:1}
   <span class="note">改动保存后 1–4 秒实体屏生效，无需重启</span>
   <span id="saveTip"></span>
   <button id="save">保存</button>
-  <button id="uiClose" type="button" class="ghost" title="停止 Solune 界面，回到系统默认显示（可在应用中心重新启动）">关闭界面显示</button>
-  <button id="screenOff" type="button" class="ghost" title="系统级关闭屏幕（DPMS），轻触屏幕唤醒">关闭屏幕</button>
+  <button id="uiClose" type="button" class="ghost" title="停止 Solune 显示并回到系统默认显示（设置页保持可用，可再次开启）">关闭界面显示</button>
+  <button id="uiOpen" type="button" class="ghost" style="display:none" title="重新拉起 Solune 显示并接管屏幕">开启界面显示</button>
+  <button id="screenOff" type="button" class="ghost" title="关闭屏幕并断开面板背光，轻触屏幕或点按预览唤醒">关闭屏幕</button>
+  <button id="screenOn" type="button" class="ghost" style="display:none" title="恢复面板背光并重新显示画面">开启屏幕</button>
 </header>
 <div id="row">
 <nav id="rail">
@@ -576,6 +578,7 @@ input[type=range]{flex:1}
   function loadCfg(){
     return apiGET('api/config').then(function(d){
       if(!d || !d.ok) return;
+      applyDisplayState(d.display);
       diskFav = d.favorites || []; diskHid = d.hidden || [];
       var c = d.config;
       var haEl = document.getElementById('haUrl');
@@ -879,17 +882,50 @@ input[type=range]{flex:1}
     setTimeout(function(){ if (tip.textContent === msg) tip.textContent = ''; }, 2500);
   }
   var uiCloseBtn = document.getElementById('uiClose');
+  var uiOpenBtn = document.getElementById('uiOpen');
+  var screenOffBtn = document.getElementById('screenOff');
+  var screenOnBtn = document.getElementById('screenOn');
+  function applyDisplayState(dsp){
+    dsp = dsp || {};
+    var active = dsp.active !== false;
+    var off = !!dsp.screen_off;
+    if (uiCloseBtn) uiCloseBtn.style.display = active ? '' : 'none';
+    if (uiOpenBtn) uiOpenBtn.style.display = active ? 'none' : '';
+    if (screenOffBtn) screenOffBtn.style.display = (active && !off) ? '' : 'none';
+    if (screenOnBtn) screenOnBtn.style.display = (active && off) ? '' : 'none';
+  }
+  function refreshDisplayState(){
+    return apiGET('api/config').then(function(d){
+      if (d && d.ok && d.display) applyDisplayState(d.display);
+    }).catch(function(){});
+  }
   if (uiCloseBtn) uiCloseBtn.addEventListener('click', function(){
     topbarTip('正在关闭界面并返回系统显示…');
     apiPOST('api/ui/close', {}).then(function(d){
-      if (!d || !d.ok) topbarTip('关闭界面失败');
+      if (!d || !d.ok){ topbarTip('关闭界面失败'); return; }
+      topbarTip('界面已关闭，系统显示已恢复');
+      applyDisplayState({active:false});
     }).catch(function(){ topbarTip('关闭界面失败'); });
   });
-  var screenOffBtn = document.getElementById('screenOff');
+  if (uiOpenBtn) uiOpenBtn.addEventListener('click', function(){
+    topbarTip('正在开启界面显示…');
+    apiPOST('api/ui/open', {}).then(function(d){
+      if (!d || !d.ok){ topbarTip('开启界面显示失败'); return; }
+      topbarTip('界面已开启');
+      refreshDisplayState();
+    }).catch(function(){ topbarTip('开启界面显示失败'); });
+  });
   if (screenOffBtn) screenOffBtn.addEventListener('click', function(){
     apiPOST('api/screen/off', {}).then(function(d){
       topbarTip((d && d.ok) ? '屏幕已关闭，轻触实体屏或点按预览唤醒' : '关闭失败');
+      if (d && d.ok) applyDisplayState({active:true, screen_off:true});
     }).catch(function(){ topbarTip('关闭失败'); });
+  });
+  if (screenOnBtn) screenOnBtn.addEventListener('click', function(){
+    apiPOST('api/screen/on', {}).then(function(d){
+      topbarTip((d && d.ok) ? '屏幕已开启' : '开启屏幕失败');
+      refreshDisplayState();
+    }).catch(function(){ topbarTip('开启屏幕失败'); });
   });
 
   var pv = document.getElementById('pv');

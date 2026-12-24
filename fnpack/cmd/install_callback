@@ -19,4 +19,13 @@ if [ ! -f "$VAR/kiosk_hidden" ] && [ -f "$APP_DIR/defaults/kiosk_hidden" ]; then
   cp "$APP_DIR/defaults/kiosk_hidden" "$VAR/kiosk_hidden" 2>/dev/null && log "seeded kiosk_hidden"
 fi
 
+# 面板背光权限（真正调光/关屏需要写 sysfs）：安装回调可能以 root 或 package 用户运行，
+# root 时自动安装 udev/tmpfiles 规则；package 用户下跳过（需管理员手动执行 backlight_perms.sh）。
+if [ "$(id -u)" = "0" ]; then
+  BDIR="$(cd "$(dirname "$0")" && pwd)"
+  if [ -f "$BDIR/backlight_perms.sh" ]; then
+    bash "$BDIR/backlight_perms.sh" >>"$LOG" 2>&1 && log "backlight perms installed"
+  fi
+fi
+
 exit 0

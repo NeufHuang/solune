@@ -775,8 +775,16 @@ class SettingsHandler(BaseHTTPRequestHandler):
         """关闭屏幕（fnOS 覆盖为 DPMS off；无屏平台 no-op）"""
         return False
 
+    def screen_on(self):
+        """重新打开屏幕（fnOS 覆盖为恢复背光；无屏平台 no-op）"""
+        return False
+
     def ui_close(self):
         """关闭本项目界面显示、回到系统默认显示（fnOS 覆盖为停止应用；无屏平台 no-op）"""
+        return False
+
+    def ui_open(self):
+        """重新开启界面显示（fnOS 覆盖为重新拉起显示进程；无屏平台 no-op）"""
         return False
 
     def do_POST(self):
@@ -789,11 +797,27 @@ class SettingsHandler(BaseHTTPRequestHandler):
             except Exception:
                 ok = False
             self._json(200, {"ok": ok}); return
+        if u.path.endswith("/api/ui/open"):
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
+            try:
+                ok = bool(self.ui_open())
+            except Exception:
+                ok = False
+            self._json(200, {"ok": ok}); return
         if u.path.endswith("/api/screen/off"):
             if not self._allowed_write():
                 self._json(403, {"ok": False, "error": "forbidden"}); return
             try:
                 ok = bool(self.screen_off())
+            except Exception:
+                ok = False
+            self._json(200, {"ok": ok}); return
+        if u.path.endswith("/api/screen/on"):
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
+            try:
+                ok = bool(self.screen_on())
             except Exception:
                 ok = False
             self._json(200, {"ok": ok}); return

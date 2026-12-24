@@ -102,6 +102,19 @@ def kms_status():
         return dict(status_cache["data"])
 
 
+def display_active():
+    """KMS 显示进程当前是否在跑（IPC 能否正常应答）。"""
+    if not KMS:
+        return True
+    r = ipc("status")
+    if not r:
+        return False
+    try:
+        return bool(json.loads(r).get("ok"))
+    except Exception:
+        return False
+
+
 # ---------------- 屏幕旋转 / 背光（设置页保存时立即生效） ----------------
 def display_output():
     """当前 X 显示上第一个 connected（优先 primary）的输出名。"""
@@ -255,13 +268,21 @@ def backlight_nodes():
 
 
 def backlight_pct():
+    p, m = backlight_nodes()
+    if KMS and p:
+        # 面板背光可写时，真实亮度由 sysfs 决定（Rust 输出时不再二次压暗）
+        try:
+            mx = max(1, int(open(m).read().strip()))
+            cur = int(open(p).read().strip())
+            return max(1, min(100, int(round(cur * 100.0 / mx))))
+        except Exception:
+            pass
     if KMS:
         st = kms_status()
         try:
             return int(st.get("brightness") or 0)
         except Exception:
             return 0
-    p, m = backlight_nodes()
     if not p:
         return 0
     try:
@@ -646,6 +667,7 @@ class Handler(core.SettingsHandler):
         """GET /api/config 的平台附加字段：实体屏当前背光 / 模式列表 / 可用屏幕（KMS）"""
         if KMS:
             st = kms_status()
+            active = display_active()
             cur = st.get("resolution") or ""
             modes = list(st.get("modes") or [])
             return {"display": {
@@ -654,24 +676,39 @@ class Handler(core.SettingsHandler):
                 "modes": modes,
                 "screen": st.get("screen") or "",
                 "screens": st.get("screens") or [],
+                "active": active,
+                "screen_off": bool(st.get("screen_off")) if active else False,
             }}
         cur, modes = display_modes()
         return {"display": {"brightness": backlight_pct(), "resolution": cur,
-                            "modes": modes, "screen": "", "screens": []}}
+                            "modes": modes, "screen": "", "screens": [],
+                            "active": True, "screen_off": False}}
 
     def screen_off(self):
-        """关闭实体屏；轻触屏幕或点击预览即可唤醒"""
+        """关闭实体屏：KMS 下 Rust 呈现黑帧并断开面板背光，任意触摸/键鼠/网页输入唤醒。"""
         return dpms_force(True)
 
+    def screen_on(self):
+        """重新打开实体屏：KMS 下通知 Rust 恢复面板背光并重绘。"""
+        if KMS:
+            return ipc_ok("screen_on")
+        try:
+            return subprocess.run(["xset", "dpms", "force", "on"], env=dict(os.environ),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=3).returncode == 0
+        except Exception:
+            return False
+
     def ui_close(self):
-        """关闭本项目界面显示：KMS 下通知 Rust 退出并恢复控制台，再退出本进程。"""
+        """关闭本项目界面显示：KMS 下只停 Rust 显示进程（恢复控制台显示），网页设置保持运行，
+        可在设置页用「开启界面显示」重新拉起，应用中心状态不会卡在已启动。"""
         if KMS:
             ok = ipc_ok("quit")
-            if ok:
-                def _bye():
-                    time.sleep(0.4)
-                    os._exit(0)
-                threading.Thread(target=_bye, daemon=True).start()
+            # 等显示进程真正退出（IPC 不再应答）再返回，避免紧接着点「开启界面显示」时撞上旧进程
+            for _ in range(30):
+                if not display_active():
+                    break
+                time.sleep(0.1)
             return ok
         try:
             subprocess.Popen(
@@ -683,6 +720,35 @@ class Handler(core.SettingsHandler):
             return True
         except Exception:
             return False
+
+    def ui_open(self):
+        """重新开启界面显示：KMS 下显示进程不在时按当前配置拉起 solune。"""
+        if not KMS:
+            return False
+        if display_active():
+            return True
+        exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solune")
+        if not os.path.exists(exe):
+            return False
+        try:
+            p = subprocess.Popen([exe], cwd=os.path.dirname(exe), start_new_session=True)
+        except Exception:
+            return False
+        pid_file = os.environ.get("SOLUNE_PID_FILE") or os.path.join(
+            os.path.dirname(IPC_SOCK), "solune.pid")
+        try:
+            with open(pid_file, "w", encoding="ascii") as f:
+                f.write("%d\n" % p.pid)
+        except Exception:
+            pass
+        # 等 IPC 就绪（KMS 初始化 + Slint 启动）
+        for _ in range(150):
+            if p.poll() is not None:
+                return False
+            if display_active():
+                return True
+            time.sleep(0.1)
+        return False
 
     def do_POST(self):
         self._strip_prefix()

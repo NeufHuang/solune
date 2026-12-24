@@ -46,9 +46,22 @@
 - 旋转 0/90/180/270：界面始终按逻辑方向渲染（90/270 时逻辑宽高与物理宽高互换），输出时旋转并写入物理帧缓冲；触摸/触控笔坐标按相反变换映射回逻辑坐标；鼠标相对位移按旋转轴换算。
 - 旋转、分辨率或首选屏幕变化：配置文件热读发现变化后，看板进程 re-exec 自身重新初始化 KMS（保留当前页），不打断网页进程，IPC 短暂断开由 Python 重试/缓存。
 - 输入：`libinput`（path 模式，不依赖 udev/libseat）扫描 `/dev/input/event*`，启动后每 5 秒重扫一次，之后接入的鼠标/键盘也能使用；触摸走 Slint 触摸事件，触摸板/鼠标走指针事件；滚轮与网页 `wheel` 命令按 60px/格换算。
-- 屏幕：`screen_timeout>0` 时看板在空闲超时后输出黑屏；任意触摸/键鼠/网页输入唤醒（唤醒的第一下不传给界面，避免误触）。设置页「关闭屏幕」发送 `screen_off`。
-- 亮度：配置 `brightness` 1–100（0 视为 100），输出时按系数调光；自动亮度线程读取 ALS 后通过 IPC 更新，开启自动亮度时以环境光写入的值为准，配置亮度不再覆盖；JPEG 预览保持原色。
-- 退出：`cmd/main stop` 先停网页进程再向后看板进程发 SIGTERM，看板恢复原始 CRTC（控制台回到系统显示）后退出；`/api/ui/close` 走同一路径。注意：应用以 package 用户运行时无法调用 root 的 `appcenter-cli` 更新应用中心状态，使用「关闭界面」后应用中心可能仍显示运行中；在应用中心点一次「停止」再「启动」即可恢复（进程本身已退出并已还回控制台）。
+- 屏幕：`screen_timeout>0` 时看板在空闲超时后输出黑帧并断开面板背光（写 `bl_power`）；任意触摸/键鼠/网页输入唤醒并恢复背光（唤醒的第一下不传给界面，避免误触）。设置页「关闭屏幕」发送 `screen_off`，「开启屏幕」发送 `screen_on`（`/api/screen/off|on`）。
+- 亮度：配置 `brightness` 1–100（0 表示不接管、保留面板当前亮度），真正调光写面板 sysfs `brightness`（需要 video 组可写，见下）；面板不可写时退回帧缓冲系数调光。自动亮度线程读取 ALS 后通过 IPC 更新，开启自动亮度时以环境光写入的值为准，配置亮度不再覆盖；JPEG 预览保持原色。
+- 退出：`cmd/main stop` 先停网页进程再向后看板进程发 SIGTERM，看板恢复原始 CRTC（控制台回到系统显示）并恢复面板背光后退出。设置页「关闭界面显示」走 `/api/ui/close`：只停看板显示进程（恢复系统显示），网页设置进程保持运行、应用中心状态仍是运行中；设置页随后显示「开启界面显示」（`/api/ui/open`）重新拉起看板，不需要重启应用。
+
+### 面板背光权限（真正调光/关屏/开启屏幕）
+
+看板以 `solune` 用户运行，默认无权写 `/sys/class/backlight/<dev>/{brightness,bl_power}`（root 所有、644）。没有权限时亮度只能靠帧缓冲系数软件调暗（面板硬件亮度不变，关屏也只是黑帧）。
+
+- `cmd/backlight_perms.sh`（root 执行一次）写入 `/etc/udev/rules.d/99-solune-backlight.rules` 与 `/etc/tmpfiles.d/solune-backlight.conf`，把背光节点整成 `root:video 0664`；`solune` 已在 `video` 组，因此可写。
+- 安装/升级回调若以 root 运行会自动调用该脚本；以 package 用户运行时跳过，需要管理员手动执行一次：
+
+```bash
+sudo bash /var/apps/solune/cmd/backlight_perms.sh
+```
+
+- 未执行时应用仍可运行：亮度退回软件调光，「关闭屏幕」只输出黑帧（触摸仍可唤醒）；只是调不了真实背光。
 
 ## 相册目录授权
 
@@ -89,6 +102,8 @@ SOLUNE_BIN=/path/to/solune ./build.sh   # 默认执行签名构建 fnpack build
 ## 排错
 
 - 启动失败时 `cmd/main` 把原因写入 `TRIM_TEMP_LOGFILE` 并记 `$TRIM_PKGVAR/info.log`；看板显示初始化失败的原因也会写到 `$TRIM_PKGVAR/run/error.txt`，其余运行期错误见 `info.log`。
+- 亮度调到 1% 仍很亮/调不动：检查 `/sys/class/backlight/*/brightness` 是否 `root video 0664`，否则执行 `cmd/backlight_perms.sh` 后重启应用；看板启动日志不显示面板状态，可看 `GET /api/config` 的 `display.brightness`（实际面板百分比）与 `status` 的 `brightness`（目标值）。
+- 设置页点「关闭界面显示」后「开启界面显示」失败：看 `info.log` 里新看板进程的 `KMS ...`/`无法初始化 KMS 显示输出` 日志，确认所接屏幕未被其他显示服务占用，且 `/var/apps/solune/var/run/solune.pid` 指向新进程。
 - 看板日志里 `已接入 N 个输入设备` 表示 libinput 正常；`无法打开输入设备 …` 多为应用未加入 `input` 组或设备权限变化。
 - `无法初始化 KMS 显示输出` 多为应用未加入 `video` 组，或目标屏幕正被 Xorg/其他显示服务占用（DRM master 被抢）。
 - 网关 403：确认请求来自 fnOS 统一网关（带 `X-Trim-Userid`），写操作需要管理员。

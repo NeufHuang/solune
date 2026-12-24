@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
@@ -98,6 +99,11 @@ struct Shared {
     logical_w: u32,
     logical_h: u32,
     scale: f32,
+    /// 面板背光 sysfs 亮度节点（可写时走硬件调光；仅 video 组可写，见 udev 规则）
+    panel_brightness: Option<String>,
+    /// 面板背光电源节点（bl_power：0 开 / 4 关）
+    panel_bl_power: Option<String>,
+    panel_max: i64,
 }
 
 impl Shared {
@@ -113,6 +119,72 @@ impl Shared {
         }
         self.wake.wake();
         was_off
+    }
+
+    /// 面板硬件亮度（1..=100）。只有 sysfs 可写时才会启用（见 detect_panel）。
+    fn set_panel_brightness(&self, pct: i32) {
+        let Some(path) = self.panel_brightness.as_deref() else {
+            return;
+        };
+        let pct = pct.clamp(1, 100) as i64;
+        let value = ((self.panel_max * pct + 50) / 100).clamp(1, self.panel_max);
+        let _ = write_sysfs(path, value);
+    }
+
+    /// 面板背光电源：关屏时真正断背光（黑帧只是软件压暗），唤醒再打开。
+    fn set_panel_power(&self, on: bool) {
+        let Some(path) = self.panel_bl_power.as_deref() else {
+            return;
+        };
+        let _ = write_sysfs(path, if on { 0 } else { 4 });
+    }
+}
+
+fn write_sysfs(path: &str, value: impl std::fmt::Display) -> bool {
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut f| write!(f, "{value}"))
+        .is_ok()
+}
+
+fn panel_writable(path: &Path) -> bool {
+    OpenOptions::new().write(true).open(path).is_ok()
+}
+
+/// 探测可写的面板背光节点：优先同时带 bl_power 的设备（能真正断背光），
+/// 否则只做亮度控制。返回 (brightness 节点, bl_power 节点, max_brightness)。
+fn detect_panel() -> (Option<String>, Option<String>, i64) {
+    let mut fallback: Option<(String, i64)> = None;
+    let Ok(rd) = std::fs::read_dir("/sys/class/backlight") else {
+        return (None, None, 100);
+    };
+    for e in rd.flatten() {
+        let dir = e.path();
+        let bright = dir.join("brightness");
+        if !panel_writable(&bright) {
+            continue;
+        }
+        let max = std::fs::read_to_string(dir.join("max_brightness"))
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .filter(|m| *m > 0)
+            .unwrap_or(100);
+        let bl = dir.join("bl_power");
+        if panel_writable(&bl) {
+            return (
+                Some(bright.to_string_lossy().into_owned()),
+                Some(bl.to_string_lossy().into_owned()),
+                max,
+            );
+        }
+        if fallback.is_none() {
+            fallback = Some((bright.to_string_lossy().into_owned(), max));
+        }
+    }
+    match fallback {
+        Some((b, max)) => (Some(b), None, max),
+        None => (None, None, 100),
     }
 }
 
@@ -403,6 +475,7 @@ impl Platform for KmsPlatform {
         let mut libinput = open_libinput();
         let mut next_input_scan = Instant::now() + Duration::from_secs(5);
         request_redraw();
+        let mut panel_off = false;
 
         let mut quit = false;
         while !quit {
@@ -498,7 +571,12 @@ impl Platform for KmsPlatform {
             };
 
             let black = shared.screen_off.load(Ordering::Relaxed);
-            let brightness = shared.brightness.load(Ordering::Relaxed);
+            // 面板背光可写时由 sysfs 决定真实亮度，帧缓冲不再二次压暗；否则退回软件调光
+            let brightness = if shared.panel_brightness.is_some() {
+                100
+            } else {
+                shared.brightness.load(Ordering::Relaxed)
+            };
             let dirty = shared.present_dirty.swap(false, Ordering::Relaxed);
             if drawn || dirty {
                 UI.with(|cell| {
@@ -506,6 +584,11 @@ impl Platform for KmsPlatform {
                     let Some(st) = cell.as_mut() else { return };
                     st.drm.present(&st.buf, st.rotation, brightness, black);
                 });
+            }
+            // 关屏/唤醒时同步面板背光电源（在黑色帧已呈现之后）
+            if black != panel_off {
+                shared.set_panel_power(!black);
+                panel_off = black;
             }
 
             // 网页预览抓帧
@@ -569,6 +652,10 @@ impl Platform for KmsPlatform {
                 st.drm.restore();
             }
         });
+        // 退出前恢复面板背光，避免带着关屏状态退出后系统显示也是黑的
+        if panel_off {
+            shared.set_panel_power(true);
+        }
         Ok(())
     }
 
@@ -1122,13 +1209,23 @@ fn execute_ipc(cmd: &str, shared: &Shared, proxy: &Proxy) -> String {
         }
         "brightness" => {
             let n: i32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(100);
-            shared.brightness.store(n.clamp(1, 100), Ordering::Relaxed);
+            let n = n.clamp(1, 100);
+            shared.brightness.store(n, Ordering::Relaxed);
+            if shared.panel_brightness.is_some() {
+                shared.set_panel_brightness(n);
+            }
             shared.present_dirty.store(true, Ordering::Relaxed);
             shared.wake.wake();
             "ok".into()
         }
         "screen_off" => {
             shared.screen_off.store(true, Ordering::Relaxed);
+            shared.present_dirty.store(true, Ordering::Relaxed);
+            shared.wake.wake();
+            "ok".into()
+        }
+        "screen_on" => {
+            shared.screen_off.store(false, Ordering::Relaxed);
             shared.present_dirty.store(true, Ordering::Relaxed);
             shared.wake.wake();
             "ok".into()
@@ -1525,6 +1622,7 @@ pub fn init(
     resolution: &str,
     screen: &str,
     brightness: i32,
+    auto_brightness: bool,
     screen_timeout: i64,
 ) -> Result<(), String> {
     let rotation = normalize_rotation(rotation);
@@ -1550,6 +1648,7 @@ pub fn init(
         wake: wake.clone(),
         quit: Arc::new(AtomicBool::new(false)),
     };
+    let (panel_brightness, panel_bl_power, panel_max) = detect_panel();
     let shared = Arc::new(Shared {
         start: Instant::now(),
         wake: wake.clone(),
@@ -1580,7 +1679,15 @@ pub fn init(
         logical_w,
         logical_h,
         scale,
+        panel_brightness,
+        panel_bl_power,
+        panel_max,
     });
+    // 启动时应用一次配置亮度：自动亮度开启时交给网页侧的光线传感器线程，
+    // 配置 0 表示不接管（保留面板当前亮度）。
+    if !auto_brightness && brightness > 0 {
+        shared.set_panel_brightness(brightness);
+    }
     // 接管 CRTC 之后立即安装信号处理：启动期收到 SIGTERM/SIGINT 时，事件循环开始后会先恢复显示再退出
     install_signals(&shared);
     let _ = SHARED.set(shared.clone());
@@ -1634,6 +1741,10 @@ pub fn apply_config(
         let b = normalize_brightness(brightness);
         let old_b = sh.brightness.swap(b, Ordering::Relaxed);
         if old_b != b {
+            // 面板背光可写时由硬件决定亮度（配置 0 表示不接管，保持现状）
+            if brightness > 0 && sh.panel_brightness.is_some() {
+                sh.set_panel_brightness(b);
+            }
             sh.present_dirty.store(true, Ordering::Relaxed);
             sh.wake.wake();
         }
