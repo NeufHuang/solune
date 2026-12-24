@@ -1,12 +1,16 @@
 // solagent —— 昼夕 Solune 资源采集 agent（Beszel CombinedData 子集协议）
 // 纯 std、零 crate；后台 2s 采样缓存，HTTP `GET /` 即回 JSON。
 // 用法: ./solagent [port=61210]
-// 输出: {"info":{"cpu":%,"mp":%,"dp":%,"la":[1,5,15],"bb":B/s,"dt":°C,"g":%,
-//                "bat":[percent,state],"u":uptime_s,"v":"solagent/0.1.0"}}
+// 输出: {"info":{"cpu":%,"mp":%,"dp":%,"la":[1,5,15],"bb":B/s,"dt":°C,
+//                "g":平均GPU占用%,"bat":[percent,state],"u":uptime_s,"v":"solagent/0.2.0"},
+//       "stats":{"g":{"0":{"n":名称,"u":占用%,"mu":已用MB,"mt":总MB,"p":W,"t":°C},…}}}
+// stats.g 为逐卡明细（0.2.0 新增，键与 beszel stats.g 同义）；无 GPU 数据时两字段都省略。
 // 字段语义对齐 beszel internal/entities/system.Info（bb=速率和 B/s；
-// bat state: 1=empty 2=full 3=charging 4=discharging 5=idle）。
+// mu/mt 为 MB（十进制），对齐 beszel BytesToMegabytes；bat state: 1=empty 2=full 3=charging 4=discharging 5=idle）。
 // 采集: /proc/stat /proc/meminfo /proc/loadavg /proc/net/dev /proc/uptime
-//       /proc/mounts+statvfs /sys/class/hwmon /sys/class/power_supply /sys/class/drm
+//       /proc/mounts+statvfs /sys/class/hwmon /sys/class/power_supply
+//       GPU: nvidia-smi（存在时优先，逐卡 名称/占用/显存/功耗/温度）；
+//            否则 /sys/class/drm/cardN/device/*（amdgpu 逐卡）；Intel 无纯 sysfs 占用源，暂不采。
 // 环境变量: SOLAGENT_NO_GPU=1 关闭 GPU 采集（部分 amdgpu 的 gpu_busy_percent 读数失真）
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -15,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-const VERSION: &str = "solagent/0.1.0";
+const VERSION: &str = "solagent/0.2.0";
 // dt 代表温度优先芯片（避免把 drivetemp/acpitz 高温区当 CPU 温度）
 const CPU_CHIPS: &[&str] = &["coretemp", "k10temp", "cpu_thermal", "zenpower", "soc_thermal"];
 
@@ -169,18 +173,152 @@ fn battery() -> Option<(u64, u64)> {
     Some((cap.min(100), state))
 }
 
-fn gpu_pct() -> Option<f64> {
-    let rd = std::fs::read_dir("/sys/class/drm").ok()?;
+/// 单张 GPU 卡（mu/mt 单位 MB 十进制，p 单位 W，t 单位 °C；读不到即 None 省略）
+#[derive(Debug, Clone)]
+struct Gpu {
+    name: String,
+    usage: f64,
+    mem_used_mb: Option<f64>,
+    mem_total_mb: Option<f64>,
+    power_w: Option<f64>,
+    temp_c: Option<f64>,
+}
+
+fn json_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 2);
+    for ch in s.chars() {
+        match ch {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// 解析 nvidia-smi CSV（query 顺序：index,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu，
+/// 显存单位 MiB → MB 十进制；[N/A]/[Not Supported] 视为缺失）
+fn parse_nvidia_csv(txt: &str) -> Vec<Gpu> {
+    let mut out: Vec<(usize, Gpu)> = Vec::new();
+    for l in txt.lines() {
+        let f: Vec<&str> = l.split(',').map(str::trim).collect();
+        if f.len() < 7 { continue; }
+        let Ok(idx) = f[0].parse::<usize>() else { continue };
+        let name = f[1]
+            .strip_prefix("NVIDIA ").unwrap_or(f[1])
+            .trim_end_matches(" Laptop GPU")
+            .trim()
+            .to_string();
+        let num = |s: &str| s.parse::<f64>().ok();
+        out.push((idx, Gpu {
+            name,
+            usage: num(f[2]).unwrap_or(0.0).clamp(0.0, 100.0),
+            mem_used_mb: num(f[3]).map(|v| v.max(0.0) * 1.048576),
+            mem_total_mb: num(f[4]).map(|v| v.max(0.0) * 1.048576),
+            power_w: num(f[5]).filter(|v| *v >= 0.0),
+            temp_c: num(f[6]).filter(|v| (0.0..=200.0).contains(v)),
+        }));
+    }
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, g)| g).collect()
+}
+
+/// amdgpu 温度：device/hwmon 下名为 amdgpu 的芯片，优先 edge 标签读数，否则首个合理值
+fn gpu_temp_c(dev: &str) -> Option<f64> {
+    let rd = std::fs::read_dir(format!("{dev}/hwmon")).ok()?;
+    let mut dirs: Vec<String> = rd.flatten().map(|e| e.path().to_string_lossy().to_string()).collect();
+    dirs.sort();
+    let mut first: Option<f64> = None;
+    for d in dirs {
+        if !read(&format!("{d}/name")).trim().eq_ignore_ascii_case("amdgpu") { continue; }
+        for i in 1..=8 {
+            let Ok(v) = read(&format!("{d}/temp{i}_input")).trim().parse::<f64>() else { continue };
+            let c = v / 1000.0;
+            if !(0.0..=150.0).contains(&c) { continue; }
+            if read(&format!("{d}/temp{i}_label")).trim().eq_ignore_ascii_case("edge") { return Some(c); }
+            if first.is_none() { first = Some(c); }
+        }
+    }
+    first
+}
+
+/// 遍历 /sys/class/drm（或测试桩目录）下的 cardN，收集每张 amdgpu 卡；没有 gpu_busy_percent 的卡跳过
+fn amd_gpus_from(root: &str) -> Vec<Gpu> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new(); };
     let mut cards: Vec<String> = rd.flatten()
         .map(|e| e.file_name().to_string_lossy().to_string())
-        .filter(|n| n.starts_with("card") && !n.contains('-'))
+        .filter(|n| n.len() > 4 && n.starts_with("card") && n[4..].chars().all(|c| c.is_ascii_digit()))
         .collect();
     cards.sort();
+    let mut out = Vec::new();
     for c in cards {
-        let v = read(&format!("/sys/class/drm/{}/device/gpu_busy_percent", c));
-        if let Ok(p) = v.trim().parse::<f64>() { return Some(p.clamp(0.0, 100.0)); }
+        let dev = format!("{root}/{c}/device");
+        let Ok(u) = read(&format!("{dev}/gpu_busy_percent")).trim().parse::<f64>() else { continue };
+        let mut name = read(&format!("{dev}/product_name")).trim().to_string();
+        if name.is_empty() { name = "AMD GPU".into(); }
+        let fnum = |p: &str| read(p).trim().parse::<f64>().ok();
+        out.push(Gpu {
+            name,
+            usage: u.clamp(0.0, 100.0),
+            mem_used_mb: fnum(&format!("{dev}/mem_info_vram_used")).map(|b| b.max(0.0) / 1e6),
+            mem_total_mb: fnum(&format!("{dev}/mem_info_vram_total")).map(|b| b.max(0.0) / 1e6),
+            power_w: fnum(&format!("{dev}/power1_average")).map(|uw| uw.max(0.0) / 1e6),
+            temp_c: gpu_temp_c(&dev),
+        });
     }
-    None
+    out
+}
+
+fn nvidia_available() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        std::process::Command::new("nvidia-smi")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
+}
+
+/// 带超时地执行外部命令并取 stdout（避免 nvidia-smi 偶发卡死拖垮采样线程）
+fn run_cmd(bin: &str, args: &[&str], ms: u64) -> Option<String> {
+    let mut child = std::process::Command::new(bin)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut so = child.stdout.take()?;
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = so.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    match rx.recv_timeout(Duration::from_millis(ms)) {
+        Ok(buf) => { let _ = child.wait(); String::from_utf8(buf).ok() }
+        Err(_) => { let _ = child.kill(); let _ = child.wait(); None }
+    }
+}
+
+fn collect_gpus() -> Vec<Gpu> {
+    if !gpu_enabled() { return Vec::new(); }
+    if nvidia_available() {
+        if let Some(txt) = run_cmd("nvidia-smi", &[
+            "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,power.draw,temperature.gpu",
+            "--format=csv,noheader,nounits",
+        ], 4000) {
+            let g = parse_nvidia_csv(&txt);
+            if !g.is_empty() { return g; }
+        }
+    }
+    amd_gpus_from("/sys/class/drm")
 }
 
 fn gpu_enabled() -> bool {
@@ -204,19 +342,35 @@ fn uptime_s() -> u64 {
         .and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) as u64
 }
 
-/// 组 info JSON（可选字段缺失即省略，与 beszel omitzero 行为一致）
-fn build_info(cpu: f64, bb: f64) -> String {
+/// 组完整响应 JSON（可选字段缺失即省略，与 beszel omitzero 行为一致）
+fn build_json(cpu: f64, bb: f64, gpus: &[Gpu]) -> String {
     let la = loadavg();
     let mut s = format!(
         "{{\"cpu\":{:.1},\"mp\":{:.1},\"dp\":{:.1},\"la\":[{:.2},{:.2},{:.2}],\"bb\":{:.0},\"u\":{},\"v\":\"{}\"",
         cpu, mem_percent(), disk_max_percent(), la[0], la[1], la[2], bb, uptime_s(), VERSION);
     if let Some(t) = dash_temp() { s.push_str(&format!(",\"dt\":{:.1}", t)); }
-    if gpu_enabled() {
-        if let Some(g) = gpu_pct() { s.push_str(&format!(",\"g\":{:.1}", g)); }
+    if !gpus.is_empty() {
+        let avg = gpus.iter().map(|g| g.usage).sum::<f64>() / gpus.len() as f64;
+        s.push_str(&format!(",\"g\":{:.1}", avg));
     }
     if let Some((cap, st)) = battery() { s.push_str(&format!(",\"bat\":[{},{}]", cap, st)); }
-    s.push('}'); // 闭合 info 对象（外层 format 再包 {"info": ...}）
-    format!("{{\"info\":{}}}", s)
+    s.push('}'); // 闭合 info 对象（外层再拼可选 stats 段）
+    let mut out = format!("{{\"info\":{}", s);
+    if !gpus.is_empty() {
+        out.push_str(",\"stats\":{\"g\":{");
+        for (i, g) in gpus.iter().enumerate() {
+            if i > 0 { out.push(','); }
+            out.push_str(&format!("\"{}\":{{\"n\":\"{}\",\"u\":{:.1}", i, json_escape(&g.name), g.usage));
+            if let Some(v) = g.mem_used_mb { out.push_str(&format!(",\"mu\":{:.1}", v)); }
+            if let Some(v) = g.mem_total_mb { out.push_str(&format!(",\"mt\":{:.1}", v)); }
+            if let Some(v) = g.power_w { out.push_str(&format!(",\"p\":{:.1}", v)); }
+            if let Some(v) = g.temp_c { out.push_str(&format!(",\"t\":{:.1}", v)); }
+            out.push('}');
+        }
+        out.push_str("}}");
+    }
+    out.push('}');
+    out
 }
 
 /// 同步采一帧（首帧用；带 1s 差分窗口）
@@ -228,7 +382,8 @@ fn sample_once() -> String {
     let (t1, i1) = cpu_times();
     let n1 = net_times();
     let dur = start.elapsed().as_secs_f64();
-    build_info(cpu_pct((t0, i0), (t1, i1)), net_rate(&n0, &n1, dur))
+    let gpus = collect_gpus();
+    build_json(cpu_pct((t0, i0), (t1, i1)), net_rate(&n0, &n1, dur), &gpus)
 }
 
 fn sampler(cache: Arc<Mutex<String>>) {
@@ -241,7 +396,8 @@ fn sampler(cache: Arc<Mutex<String>>) {
         let n = net_times();
         let dur = last.elapsed().as_secs_f64();
         last = std::time::Instant::now();
-        let json = build_info(cpu_pct((pt, pi), (t, i)), net_rate(&pn, &n, dur));
+        let gpus = collect_gpus();
+        let json = build_json(cpu_pct((pt, pi), (t, i)), net_rate(&pn, &n, dur), &gpus);
         if let Ok(mut c) = cache.lock() { *c = json; }
         pt = t; pi = i; pn = n;
     }
@@ -313,5 +469,79 @@ mod tests {
         cur.insert("lo".to_string(), (9999, 9999));
         let rate = net_rate(&prev, &cur, 1.0);
         assert!((rate - 2024.0).abs() < 0.01);
+    }
+
+    fn gpu(name: &str, usage: f64) -> Gpu {
+        Gpu { name: name.into(), usage, mem_used_mb: None, mem_total_mb: None, power_w: None, temp_c: None }
+    }
+
+    #[test]
+    fn parse_nvidia_csv_reads_every_gpu_and_converts_units() {
+        let txt = "0, NVIDIA GeForce RTX 3080, 12, 5120, 10240, 85.2, 41\n\
+                   1, NVIDIA GeForce RTX 3060, [N/A], 2048, 12288, [Not Supported], [N/A]\n\
+                   garbage line\n";
+        let g = parse_nvidia_csv(txt);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].name, "GeForce RTX 3080");
+        assert!((g[0].usage - 12.0).abs() < 1e-9);
+        assert!((g[0].mem_used_mb.unwrap() - 5120.0 * 1.048576).abs() < 1e-6);
+        assert!((g[0].power_w.unwrap() - 85.2).abs() < 1e-9);
+        assert!((g[0].temp_c.unwrap() - 41.0).abs() < 1e-9);
+        assert_eq!(g[1].name, "GeForce RTX 3060");
+        assert_eq!(g[1].usage, 0.0);
+        assert!(g[1].power_w.is_none() && g[1].temp_c.is_none());
+        assert!((g[1].mem_total_mb.unwrap() - 12288.0 * 1.048576).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parse_nvidia_csv_sorts_by_index() {
+        let g = parse_nvidia_csv("2, A, 1, 1, 1, 1, 1\n0, B, 2, 1, 1, 1, 1\n");
+        assert_eq!(g.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["B", "A"]);
+    }
+
+    #[test]
+    fn amd_gpus_from_reads_each_card_and_skips_connectors() {
+        let d = std::env::temp_dir().join(format!("solagent-test-{}", std::process::id()));
+        let w = |p: &str, c: &str| {
+            let f = d.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, c).unwrap();
+        };
+        w("card1/device/gpu_busy_percent", "7\n");
+        w("card1/device/product_name", "AMD Radeon RX 6700 XT\n");
+        w("card1/device/mem_info_vram_used", "2147483648\n");
+        w("card1/device/mem_info_vram_total", "12884901888\n");
+        w("card1/device/power1_average", "11250000\n");
+        w("card1/device/hwmon/hwmon3/name", "amdgpu\n");
+        w("card1/device/hwmon/hwmon3/temp1_label", "junction\n");
+        w("card1/device/hwmon/hwmon3/temp1_input", "45000\n");
+        w("card1/device/hwmon/hwmon3/temp2_label", "edge\n");
+        w("card1/device/hwmon/hwmon3/temp2_input", "41000\n");
+        w("card0/device/gpu_busy_percent", "33\n"); // 只有占用，其余文件缺失
+        w("card0-DP-1/device/status", "connected\n"); // 接口目录没有 gpu_busy_percent，应跳过
+        w("card0-eDP-1/status", "connected\n");
+        let g = amd_gpus_from(d.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].name, "AMD GPU");
+        assert_eq!(g[0].usage, 33.0);
+        assert!(g[0].mem_total_mb.is_none() && g[0].power_w.is_none() && g[0].temp_c.is_none());
+        assert_eq!(g[1].name, "AMD Radeon RX 6700 XT");
+        assert!((g[1].mem_used_mb.unwrap() - 2147.483648).abs() < 1e-6);
+        assert!((g[1].power_w.unwrap() - 11.25).abs() < 1e-9);
+        assert!((g[1].temp_c.unwrap() - 41.0).abs() < 1e-9, "优先 edge 标签的温度");
+    }
+
+    #[test]
+    fn build_json_emits_per_gpu_stats_and_average_usage() {
+        let j = build_json(1.0, 2.0, &[gpu("A \"GPU\"", 12.0), gpu("B", 4.0)]);
+        assert!(j.contains("\"g\":8.0"), "{j}");
+        assert!(
+            j.contains("\"stats\":{\"g\":{\"0\":{\"n\":\"A \\\"GPU\\\"\",\"u\":12.0},\"1\":{\"n\":\"B\",\"u\":4.0}}}"),
+            "{j}"
+        );
+        let none = build_json(1.0, 2.0, &[]);
+        assert!(!none.contains("\"g\":"), "{none}");
+        assert!(!none.contains("\"stats\""), "{none}");
     }
 }

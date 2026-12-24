@@ -1,5 +1,4 @@
 //! 资源监控数据层：hosts 配置、Beszel 协议解析、并发采集与失败状态缓存。
-use crate::ResRow;
 use serde_json::Value;
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -34,6 +33,32 @@ pub enum ProbeError {
     Parse,
     Ssh,
     Timeout,
+}
+
+/// 单台主机的资源数据（纯数据、可跨线程；界面侧再映射为 Slint ResRow）。
+/// 字段与 `ui/dashboard.slint` 的 ResRow 一一对应（gpus 为逐卡明细行）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResRow {
+    pub name: String,
+    pub cpu: f32,
+    pub mem: f32,
+    pub disk: f32,
+    pub cpu_t: String,
+    pub mem_t: String,
+    pub disk_t: String,
+    pub net_t: String,
+    pub gpu_t: String,
+    pub temp_t: String,
+    pub detail: String,
+    pub gpus: Vec<String>,
+    pub online: bool,
+    pub hot: bool,
+    pub cpu_hot: bool,
+    pub mem_hot: bool,
+    pub disk_hot: bool,
+    pub temp_hot: bool,
+    pub stale: bool,
+    pub status_t: String,
 }
 
 impl ProbeError {
@@ -116,6 +141,22 @@ pub fn fmt_rate(bytes_per_s: f64) -> String {
     }
 }
 
+/// 四舍五入到整数（避免 {:.0} 的“银行家舍入”把 18.5 显示成 18）
+fn r0(v: f64) -> String {
+    format!("{}", (v + 0.5).floor())
+}
+
+/// GPU 名称去掉厂商前缀，卡片宽度有限
+fn short_gpu_name(n: &str) -> String {
+    let s = n.trim();
+    for p in ["Intel(R) ", "NVIDIA ", "AMD "] {
+        if let Some(x) = s.strip_prefix(p) {
+            return x.trim().to_string();
+        }
+    }
+    s.to_string()
+}
+
 pub fn offline_row(name: &str, reason: &str) -> ResRow {
     ResRow {
         name: name.into(),
@@ -129,6 +170,7 @@ pub fn offline_row(name: &str, reason: &str) -> ResRow {
         gpu_t: "".into(),
         temp_t: "".into(),
         detail: reason.into(),
+        gpus: Vec::new(),
         online: false,
         hot: false,
         cpu_hot: false,
@@ -289,6 +331,31 @@ const BAT_STATE: [&str; 6] = ["未知", "空", "已充满", "充电中", "放电
 /// 字段全部防御性可选：缺失/坏值按 0/空处理，只要 JSON 可解析即 online。
 pub fn parse_beszel(name: &str, v: &Value) -> ResRow {
     let info = &v["info"];
+    // 逐卡 GPU（beszel stats.g / solagent 0.2+）：键为卡序号（"0"/"i0"/"n1" 等），
+    // 字段 n=名称 u=占用% mu/mt=显存MB p=功耗W t=温度°C，除 n/u 外全部可选
+    let mut gstats: Vec<(u32, String, f64, Option<f64>, Option<f64>, Option<f64>, Option<f64>)> =
+        match &v["stats"]["g"] {
+            Value::Object(map) => map
+                .iter()
+                .filter_map(|(k, g)| {
+                    let digits: String = k
+                        .chars()
+                        .skip_while(|c| !c.is_ascii_digit())
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
+                    let ord = digits.parse::<u32>().unwrap_or(u32::MAX);
+                    let name = short_gpu_name(g["n"].as_str().unwrap_or(""));
+                    let name = if name.is_empty() { format!("GPU {k}") } else { name };
+                    let usage = g["u"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
+                    let pos = |key: &str| {
+                        g[key].as_f64().filter(|x| *x >= 0.0)
+                    };
+                    Some((ord, name, usage, pos("mu"), pos("mt"), pos("p"), pos("t")))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        gstats.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     let cpu = info["cpu"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32;
     let mem = info["mp"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32;
     let disk = info["dp"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0) as f32;
@@ -298,12 +365,53 @@ pub fn parse_beszel(name: &str, v: &Value) -> ResRow {
     // dt = 代表温度；超出合理范围丢弃
     let dt = info["dt"].as_f64().filter(|t| (0.0..=150.0).contains(t));
     let temp_t = dt.map(|t| format!("{:.0}\u{00b0}C", t)).unwrap_or_default();
-    // g 字段存在即代表支持；0% 也显示，缺失才留空
-    let gpu_t = info["g"]
-        .as_f64()
-        .filter(|g| (0.0..=100.0).contains(g))
-        .map(|g| format!("GPU{:.0}%", g))
-        .unwrap_or_default();
+    // 底部摘要与逐卡明细：优先 stats.g 逐卡；缺失时回退 info.g 汇总值
+    let (gpu_t, gpu_lines) = if !gstats.is_empty() {
+        let head = if gstats.len() == 1 {
+            format!("GPU{}%", r0(gstats[0].2))
+        } else {
+            format!(
+                "GPU×{} {}",
+                gstats.len(),
+                gstats
+                    .iter()
+                    .map(|g| format!("{}%", r0(g.2)))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            )
+        };
+        let mut lines: Vec<String> = gstats
+            .iter()
+            .map(|(ord, gname, u, mu, mt, p, t)| {
+                let mut s = format!("GPU{ord}  {gname}  {}%", r0(*u));
+                if let (Some(mu), Some(mt)) = (mu, mt) {
+                    s.push_str(&format!("  {:.1}/{:.1}GB", mu / 1000.0, mt / 1000.0));
+                }
+                if let Some(p) = p {
+                    s.push_str(&format!("  {}W", r0(*p)));
+                }
+                if let Some(t) = t {
+                    s.push_str(&format!("  {}\u{00b0}C", r0(*t)));
+                }
+                s
+            })
+            .collect();
+        if lines.len() > 3 {
+            let hidden = lines.len() - 2;
+            lines.truncate(2);
+            lines.push(format!("+{hidden} 更多"));
+        }
+        (head, lines)
+    } else {
+        (
+            info["g"]
+                .as_f64()
+                .filter(|g| (0.0..=100.0).contains(g))
+                .map(|g| format!("GPU{:.0}%", g))
+                .unwrap_or_default(),
+            Vec::new(),
+        )
+    };
     let batt_s = match (
         info["bat"].get(0).and_then(|x| x.as_u64()),
         info["bat"].get(1).and_then(|x| x.as_u64()),
@@ -334,6 +442,7 @@ pub fn parse_beszel(name: &str, v: &Value) -> ResRow {
         gpu_t: gpu_t.as_str().into(),
         temp_t: temp_t.as_str().into(),
         detail: detail.as_str().into(),
+        gpus: gpu_lines,
         online: true,
         hot,
         cpu_hot,
@@ -471,7 +580,7 @@ pub fn row_sig(rows: &[ResRow]) -> String {
     let mut s = String::new();
     for r in rows {
         s.push_str(&format!(
-            "{}|{}|{}|{}|{:.1}|{:.1}|{:.1}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+            "{}|{}|{}|{}|{:.1}|{:.1}|{:.1}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
             r.name.as_str(),
             r.cpu_t.as_str(),
             r.mem_t.as_str(),
@@ -483,6 +592,7 @@ pub fn row_sig(rows: &[ResRow]) -> String {
             r.gpu_t.as_str(),
             r.temp_t.as_str(),
             r.detail.as_str(),
+            r.gpus.join(";"),
             r.online,
             r.stale,
             r.status_t.as_str(),
@@ -615,6 +725,43 @@ mod tests {
         assert_eq!(g0.gpu_t.as_str(), "GPU0%");
         let no_g = parse_beszel("b", &json!({"info":{}}));
         assert_eq!(no_g.gpu_t.as_str(), "");
+    }
+
+    #[test]
+    fn parse_beszel_reads_per_gpu_stats_sorted_by_index() {
+        let v = json!({"info":{"cpu":1.0,"g":8.0},"stats":{"g":{
+            "1":{"n":"GeForce RTX 3060","u":3.0,"mu":2000,"mt":12000,"p":18.5},
+            "0":{"n":"GeForce RTX 3080","u":12.4,"mu":5000,"mt":10000,"p":85.2,"t":41.0}}}});
+        let r = parse_beszel("h", &v);
+        assert_eq!(r.gpu_t.as_str(), "GPU×2 12% · 3%");
+        assert_eq!(r.gpus, vec![
+            "GPU0  GeForce RTX 3080  12%  5.0/10.0GB  85W  41°C",
+            "GPU1  GeForce RTX 3060  3%  2.0/12.0GB  19W",
+        ]);
+    }
+
+    #[test]
+    fn parse_beszel_single_gpu_line_omits_missing_values() {
+        let v = json!({"info":{},"stats":{"g":{"i0":{"n":"Intel(R) UHD Graphics 630","u":7.0}}}});
+        let r = parse_beszel("h", &v);
+        assert_eq!(r.gpu_t.as_str(), "GPU7%");
+        assert_eq!(r.gpus, vec!["GPU0  UHD Graphics 630  7%".to_string()]);
+    }
+
+    #[test]
+    fn parse_beszel_falls_back_to_info_g_without_per_gpu_stats() {
+        let r = parse_beszel("b", &json!({"info":{"g":12.0}}));
+        assert_eq!(r.gpu_t.as_str(), "GPU12%");
+        assert!(r.gpus.is_empty());
+    }
+
+    #[test]
+    fn row_sig_changes_when_gpu_lines_change() {
+        let a = parse_beszel("h", &json!({"stats":{"g":{"0":{"n":"A","u":1.0}}}}));
+        let mut b = parse_beszel("h", &json!({"stats":{"g":{"0":{"n":"A","u":1.0}}}}));
+        assert_eq!(row_sig(&[a.clone()]), row_sig(&[b.clone()]));
+        b.gpus = vec!["GPU0  A  2%".into()];
+        assert_ne!(row_sig(&[a]), row_sig(&[b]));
     }
 
     #[test]

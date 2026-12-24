@@ -3,7 +3,7 @@ import { ScrollView, Slider } from "std-widgets.slint";
 export struct FcastRow { day: string, cond: string, range: string }
 export struct DayRow { label: string, num: string, today: bool }
 export struct DevRow { idx: int, name: string, st: string, on: bool, kind: string, min: float, max: float, val: float, x: float, y: float, col: int, icon: string, l1: string, l2: string, l3: string }
-export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, online: bool, hot: bool, cpu_hot: bool, mem_hot: bool, disk_hot: bool, temp_hot: bool, stale: bool, status_t: string }
+export struct ResRow { name: string, cpu: float, mem: float, disk: float, cpu_t: string, mem_t: string, disk_t: string, net_t: string, gpu_t: string, temp_t: string, detail: string, gpus: [string], online: bool, hot: bool, cpu_hot: bool, mem_hot: bool, disk_hot: bool, temp_hot: bool, stale: bool, status_t: string }
 export struct ActRow { idx: int, label: string, sub: string, act: bool, kind: string }
 export struct CamRow { idx: int, name: string, img: image }
 export struct HomeSwitchRow { idx: int, name: string, on: bool, ok: bool }
@@ -208,6 +208,8 @@ component HostGaugeCard inherits Rectangle {
     in property <bool> disk_hot;
     in property <string> net_txt;
     in property <string> gpu_txt;
+    // 多 GPU 逐卡明细（每卡一行：名称/占用/显存/功耗/温度）；有值时表盘改用紧凑尺寸腾出空间
+    in property <[string]> gpu_lines: [];
     in property <string> temp_txt;
     in property <bool> temp_hot;
     in property <bool> compact: false;
@@ -275,7 +277,7 @@ component HostGaugeCard inherits Rectangle {
                 accent: #6dd6ff;
                 hot: root.cpu_hot;
                 online: root.host_online;
-                compact: root.compact;
+                compact: root.compact || root.gpu_lines.length > 0;
             }
             GaugeBlock {
                 horizontal-stretch: 1;
@@ -285,7 +287,7 @@ component HostGaugeCard inherits Rectangle {
                 accent: #5ee6b1;
                 hot: root.mem_hot;
                 online: root.host_online;
-                compact: root.compact;
+                compact: root.compact || root.gpu_lines.length > 0;
             }
             GaugeBlock {
                 horizontal-stretch: 1;
@@ -295,7 +297,7 @@ component HostGaugeCard inherits Rectangle {
                 accent: #ffc66d;
                 hot: root.disk_hot;
                 online: root.host_online;
-                compact: root.compact;
+                compact: root.compact || root.gpu_lines.length > 0;
             }
         }
 
@@ -329,6 +331,19 @@ component HostGaugeCard inherits Rectangle {
                 font-size: 13px;
                 color: root.temp_hot ? #ff7b85 : #94a5c1;
                 horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        // 逐卡 GPU 明细（仅整卡视图；首页右侧紧凑卡只显示 gpu_txt 摘要）
+        if !root.compact && root.gpu_lines.length > 0: VerticalLayout {
+            height: Math.min(root.gpu_lines.length, 3) * 15px;
+            spacing: 0px;
+            for l[idx] in root.gpu_lines: Text {
+                visible: idx < 3;
+                text: l;
+                font-size: 11px;
+                color: #b8a7ff;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -2192,6 +2207,7 @@ export component Dashboard inherits Window {
                                     disk_hot: r.disk_hot;
                                     net_txt: r.net_t;
                                     gpu_txt: r.gpu_t;
+                                    gpu_lines: r.gpus;
                                     temp_txt: r.temp_t;
                                     temp_hot: r.temp_hot;
                                     compact: false;

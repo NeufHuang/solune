@@ -8,7 +8,7 @@
 - 原生渲染（Rust + Slint），软件渲染，常驻内存约 20–30 MB（对比 Chromium 全家桶 ~400 MB）。
 - **智能设备统一在 Home Assistant 里添加/管理**；Solune 只从 HA 取数据并下发控制，不写死厂商、不在本项目做设备登录/接入。
 - 系统资源监控统一走 **Beszel 协议**（每台主机独立选择，见 `agent/` 与设置页「资源监控主机」）；Glances 支持已于 2026-12-18 移除：
-  - **轻量 Agent**（程序名 solagent，默认，`agent/solagent.rs`，Rust 纯 std 单文件）：Beszel 协议 JSON，驻留 PSS **约 0.7MB**、CPU 近 0（明显低于原 Glances）；
+  - **轻量 Agent**（程序名 solagent，默认，`agent/solagent.rs`，Rust 纯 std 单文件）：Beszel 协议 JSON，驻留 PSS **约 0.7MB**、CPU 近 0（明显低于原 Glances）；0.2.0 起支持**逐卡 GPU**（NVIDIA 走 `nvidia-smi`，AMD 走 sysfs，含占用/显存/功耗/温度）；
   - **Beszel 官方 agent**（beszel+ssh 直拉，免 hub，~19MB，带 GPU/SMART 全量采集）。
   - `solagent` 默认只统计物理网卡（无物理网卡时回退全部非 lo 接口）；部分 amdgpu 的 `gpu_busy_percent` 读数失真，可设 `SOLAGENT_NO_GPU=1` 关闭 GPU 采集。
 
@@ -27,7 +27,7 @@
   - 天气：Open-Meteo（当前/逐日/逐小时）+ 空气质量（air-quality-api）。
   - 农历：`src/lunar.rs`（内嵌查表算法，无第三方依赖；节气 + 节日）。
   - HA：`refresh_token` 换 `access_token`，REST 拉 `/api/states`、调 `/api/services/*`、`/api/template`（房间 area）。
-  - 资源：按 hosts 行 scheme 分发——`http(s)://` 轻量 Agent solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）。
+  - 资源：按 hosts 行 scheme 分发——`http(s)://` 轻量 Agent solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）；GPU 优先读 `stats.g` 逐卡明细（资源卡底部每卡一行「名称 占用 显存 功耗 温度」，最多 3 行，多余的折叠为「+N 更多」），无逐卡数据时回退 `info.g` 单值，两者都没有则不显示。
   - 资源轮询：资源页可见时每 5 秒刷新，隐藏时降到 30 秒；切回资源页立即刷新。SSH 取数默认用 ControlMaster 复用连接，并为单次探测设置硬超时。
   - 配置热加载：`refresh_token` / hosts 文件 mtime 变化即自动重读，无需重启。
 - 运行环境：`Xorg + openbox + unclutter`，systemd 服务 `solune-kiosk`。看板以 1366×768 为逻辑设计基准，启动时按 `xrandr` 当前屏幕分辨率自动设置 `WINIT_X11_SCALE_FACTOR`（如 2548×1365 约 1.777×），分辨率/旋转变化后自动按新尺寸重启；需固定缩放时设 `SOLUNE_SCALE=<倍数>`。

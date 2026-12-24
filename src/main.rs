@@ -2862,7 +2862,39 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = w.upgrade() {
                     if changed {
-                        ui.set_resources(ModelRc::new(VecModel::from(rows)));
+                        // resmon::ResRow（纯数据）→ Slint ResRow（逐卡明细转模型），在 UI 线程完成
+                        let model: Vec<ResRow> = rows
+                            .into_iter()
+                            .map(|d| ResRow {
+                                name: d.name.as_str().into(),
+                                cpu: d.cpu,
+                                mem: d.mem,
+                                disk: d.disk,
+                                cpu_t: d.cpu_t.as_str().into(),
+                                mem_t: d.mem_t.as_str().into(),
+                                disk_t: d.disk_t.as_str().into(),
+                                net_t: d.net_t.as_str().into(),
+                                gpu_t: d.gpu_t.as_str().into(),
+                                temp_t: d.temp_t.as_str().into(),
+                                detail: d.detail.as_str().into(),
+                                gpus: std::rc::Rc::new(VecModel::from(
+                                    d.gpus
+                                        .into_iter()
+                                        .map(|x| -> slint::SharedString { x.as_str().into() })
+                                        .collect::<Vec<_>>(),
+                                ))
+                                .into(),
+                                online: d.online,
+                                hot: d.hot,
+                                cpu_hot: d.cpu_hot,
+                                mem_hot: d.mem_hot,
+                                disk_hot: d.disk_hot,
+                                temp_hot: d.temp_hot,
+                                stale: d.stale,
+                                status_t: d.status_t.as_str().into(),
+                            })
+                            .collect();
+                        ui.set_resources(ModelRc::new(VecModel::from(model)));
                     }
                     ui.set_resource_status_text(status.as_str().into());
                     ui.set_resource_status_bad(status_bad);
