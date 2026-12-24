@@ -1742,11 +1742,12 @@ pub fn apply_config(
     if !auto_brightness {
         let b = normalize_brightness(brightness);
         let old_b = sh.brightness.swap(b, Ordering::Relaxed);
+        // 面板可写时每次配置热读都直接写硬件（0 表示不接管，保持现状）：
+        // 只按目标值是否变化来判断会漏掉「配置 0 → 100」——两者归一后都是 100，面板却仍停在旧亮度
+        if brightness > 0 && sh.panel_brightness.is_some() {
+            sh.set_panel_brightness(b);
+        }
         if old_b != b {
-            // 面板背光可写时由硬件决定亮度（配置 0 表示不接管，保持现状）
-            if brightness > 0 && sh.panel_brightness.is_some() {
-                sh.set_panel_brightness(b);
-            }
             sh.present_dirty.store(true, Ordering::Relaxed);
             sh.wake.wake();
         }
