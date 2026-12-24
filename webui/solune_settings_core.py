@@ -194,6 +194,49 @@ def save_cfg(cfg, favorites, hidden):
     atomic_write(FAV_FILE, "".join(e + "\n" for e in favorites))
     atomic_write(HID_FILE, "".join(e + "\n" for e in hidden))
 
+def token_configured():
+    """HA 长期令牌是否已配置（只返回布尔，从不回显内容）。"""
+    try:
+        return os.path.isfile(TOKEN_FILE) and os.path.getsize(TOKEN_FILE) > 0
+    except OSError:
+        return False
+
+def valid_token(tok):
+    """令牌只能是不含空白/控制字符的非空字符串，长度 <= 4096。"""
+    if not isinstance(tok, str):
+        return False
+    tok = tok.strip()
+    if not tok or len(tok) > 4096:
+        return False
+    return not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in tok)
+
+def save_token(tok):
+    """原子写入 HA 令牌，权限保持 600，绝不写日志。"""
+    d = os.path.dirname(TOKEN_FILE) or "."
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, ".%s.tmp" % os.path.basename(TOKEN_FILE))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(tok + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, TOKEN_FILE)
+    try:
+        os.chmod(TOKEN_FILE, 0o600)
+    except OSError:
+        pass
+
 # ---------------- 资源监控主机（与 Rust load_hosts 的 `名称|URL` 行格式一致） ----------------
 # URL 两种数据源（Glances 支持已移除，2026-12-18）：
 #   http(s)://（或旧写法 beszel+http://） → 自写 solagent，GET / 即回 beszel info JSON
@@ -610,10 +653,34 @@ class SettingsHandler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         self._send(code, "application/json; charset=utf-8",
                    json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+    def _gateway_mode(self):
+        """请求是否经由 fnOS 统一网关（Unix Socket + X-Trim-* 身份头）。"""
+        return bool(os.environ.get("SOLUNE_GATEWAY_PREFIX")) or bool(os.environ.get("SOLUNE_WEB_SOCKET"))
+
+    def _gateway_user(self):
+        uid = str(self.headers.get("X-Trim-Userid", "")).strip()
+        return bool(uid) and len(uid) <= 32 and uid.isdigit()
+
     def _loopback(self):
+        if self._gateway_mode():
+            # 网关已校验 NAS 登录态；这里只确认身份头存在且合法
+            return self._gateway_user()
         if os.environ.get("SOLUNE_WEBUI_PUBLIC") == "1":
             return True
-        return self.client_address[0] in ("127.0.0.1", "::1")
+        try:
+            return self.client_address[0] in ("127.0.0.1", "::1")
+        except Exception:
+            return False
+
+    def _allowed_write(self):
+        """写操作权限：网关模式要求管理员；直连/桌面模式沿用本地回环判断。"""
+        if self._gateway_mode():
+            return self._gateway_user() and str(self.headers.get("X-Trim-Isadmin", "")).strip().lower() == "true"
+        return self._loopback()
+
+    def _allowed_read(self):
+        """管理面读权限：网关模式同样要求管理员（设置页/实体名单/主机配置/令牌状态）。"""
+        return self._allowed_write()
 
     def mirror_html(self):
         """宿主子类可覆盖该方法实现自定义 fallback 页面"""
@@ -625,7 +692,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self._send(200, "text/plain", b"ok"); return
         # ---- 管理面：默认仅限回环来源 ----
         if p.endswith("/settings"):
-            if not self._loopback():
+            if not self._allowed_read():
                 self._json(403, {"ok": False, "error": "local only"}); return
             try:
                 body = _read_asset("settings.html").encode()
@@ -633,7 +700,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 self._json(500, {"ok": False, "error": "settings.html missing"}); return
             self._send(200, "text/html; charset=utf-8", body); return
         if p.endswith("/settings.js"):
-            if not self._loopback():
+            if not self._allowed_read():
                 self._json(403, {"ok": False, "error": "local only"}); return
             try:
                 body = _read_asset("settings.js").encode()
@@ -641,7 +708,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 self._json(404, {"ok": False, "error": "settings.js missing"}); return
             self._send(200, "application/javascript; charset=utf-8", body); return
         if p.endswith("/api/config"):
-            if not self._loopback():
+            if not self._allowed_read():
                 self._json(403, {"ok": False, "error": "local only"}); return
             body = {"ok": True, "config": read_cfg(),
                     "favorites": read_list(FAV_FILE),
@@ -649,7 +716,7 @@ class SettingsHandler(BaseHTTPRequestHandler):
             body.update(self.config_extra())
             self._json(200, body); return
         if p.endswith("/api/entities"):
-            if not self._loopback():
+            if not self._allowed_read():
                 self._json(403, {"ok": False, "error": "local only"}); return
             try:
                 self._json(200, build_entities_payload())
@@ -657,13 +724,17 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": False, "error": str(e)})
             return
         if p.endswith("/api/hosts/test"):
-            if not self._loopback():
+            if not self._allowed_read():
                 self._json(403, {"ok": False, "error": "local only"}); return
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             url = (q.get("url", [""])[0]).strip()
             self._json(200, probe_host(url)); return
+        if p.endswith("/api/token"):
+            if not self._allowed_read():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
+            self._json(200, {"ok": True, "configured": token_configured()}); return
         if p.endswith("/api/hosts"):
-            if not self._loopback():
+            if not self._allowed_read():
                 self._json(403, {"ok": False, "error": "local only"}); return
             hs = read_hosts()
             for h in hs:
@@ -691,24 +762,24 @@ class SettingsHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
         if u.path.endswith("/api/ui/close"):
-            if not self._loopback():
-                self._json(403, {"ok": False, "error": "local only"}); return
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
             try:
                 ok = bool(self.ui_close())
             except Exception:
                 ok = False
             self._json(200, {"ok": ok}); return
         if u.path.endswith("/api/screen/off"):
-            if not self._loopback():
-                self._json(403, {"ok": False, "error": "local only"}); return
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
             try:
                 ok = bool(self.screen_off())
             except Exception:
                 ok = False
             self._json(200, {"ok": ok}); return
         if u.path.endswith("/api/config"):
-            if not self._loopback():
-                self._json(403, {"ok": False, "error": "local only"}); return
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
             try:
                 n = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(n) if n > 0 else b""
@@ -730,9 +801,33 @@ class SettingsHandler(BaseHTTPRequestHandler):
             ha_at["token"] = ""
             ha_at["base"] = ""
             self._json(200, {"ok": True}); return
+        if u.path.endswith("/api/token"):
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except Exception:
+                n = 0
+            if n <= 0 or n > 8192:
+                self._json(400, {"ok": False, "error": "token too large or empty"}); return
+            try:
+                raw = self.rfile.read(n)
+                data = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self._json(400, {"ok": False, "error": "bad json"}); return
+            tok = data.get("token") if isinstance(data, dict) else None
+            if not valid_token(tok):
+                self._json(400, {"ok": False, "error": "invalid token"}); return
+            try:
+                save_token(tok.strip())
+            except Exception:
+                self._json(500, {"ok": False, "error": "failed to save token"}); return
+            ha_at["token"] = ""
+            ha_at["base"] = ""
+            self._json(200, {"ok": True, "configured": True}); return
         if u.path.endswith("/api/hosts"):
-            if not self._loopback():
-                self._json(403, {"ok": False, "error": "local only"}); return
+            if not self._allowed_write():
+                self._json(403, {"ok": False, "error": "forbidden"}); return
             try:
                 n = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(n) if n > 0 else b""
