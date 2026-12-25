@@ -1,7 +1,7 @@
 appname               = solune
 version               = 1.9.2
 display_name          = 昼夕 Solune
-desc                  = 家庭中控看板：直驱设备所接显示屏（内置屏或 HDMI/DP 外接屏，无需 root / Xorg）全屏运行昼夕（时钟 / 天气 / 农历 / Home Assistant 设备控制 / 资源监控 / 相册）；fnOS 桌面统一网关打开设置页，可调节屏显内容与屏幕参数，并在设置页配置 Home Assistant 长期访问令牌。支持轻量 Agent（Beszel 协议）与 Beszel 官方 ssh 直连两种资源主机数据源。
+desc                  = 家庭中控看板：直驱设备所接显示屏（内置屏或 HDMI/DP 外接屏，无需 root / Xorg）全屏运行昼夕（时钟 / 天气 / 农历 / Home Assistant 设备控制 / 资源监控 / 相册），Rust + Slint 原生渲染、常驻内存约 20–30MB。特性：光线传感器自动亮度（读环境光 lux 自动调面板背光）；屏幕超时自动息屏（1/5/10/30 分钟可选，任意触摸或键鼠唤醒且不误触）；触摸屏原生支持（libinput 直读，开关/滑条均为加大触控目标，旋转后坐标自动映射）；屏幕旋转 0/90/180/270、分辨率与首选屏幕可指定并热生效；HA 告警横幅与门铃自动切屏；背景随日出日落昼夜渐变。fnOS 桌面统一网关打开设置页，可编排屏显内容（页面 / 天气 / 倒数日 / 相册 / 设备显隐与置顶）与屏幕参数，并在设置页配置 Home Assistant 长期访问令牌。支持轻量 Agent（Beszel 协议）与 Beszel 官方 ssh 直连两种资源主机数据源。
 platform              = x86
 source                = thirdparty
 maintainer            = NeufHuang
