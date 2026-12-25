@@ -1,11 +1,15 @@
 # 昼夕 · Solune
 
-> 一台面向家人的「常亮家庭中控屏」——`fnOS` 设备 + 触摸屏上的原生看板，低资源、可触摸。
+> 一台面向家人的「常亮家庭中控屏」——运行在常见 Linux 发行版上的原生看板，低资源、可触摸。
 
 **sol(日) + lune(月)**：昼夜同辉，呼应这台屏随光线与时间变换、全天面朝家人。
 
 ## 定位与边界
 - 原生渲染（Rust + Slint），软件渲染，常驻内存约 20–30 MB（对比 Chromium 全家桶 ~400 MB）。
+- **屏幕输出面向常见 Linux 发行版**，提供两种后端：
+  - **X11 窗口模式**（默认构建 `cargo build --release`）：常见带 X11 的 Linux 发行版均可运行，可配合 Xorg + openbox + unclutter 或桌面环境全屏显示。
+  - **KMS/DRM 直出模式**（`--features kms` 构建）：看板直接通过 DRM/KMS 输出到所接显示屏并用 libinput 读取触摸/键鼠输入，无需 Xorg/root；适用于常见 Linux 发行版（需 video/input 设备权限）。
+- fnOS 只是其中一种发行版打包形式（应用中心、统一网关、上架签名等），**独立隔离在 `fnpack/` 目录**维护，见 [fnpack/README.md](fnpack/README.md)；通用发行版部署不依赖它。
 - **智能设备统一在 Home Assistant 里添加/管理**；Solune 只从 HA 取数据并下发控制，不写死厂商、不在本项目做设备登录/接入。
 - 系统资源监控统一走 **Beszel 协议**（每台主机独立选择，见 `agent/` 与设置页「资源监控主机」）；Glances 支持已于 2026-12-18 移除：
   - **轻量 Agent**（程序名 solagent，默认，`agent/solagent.rs`，Rust 纯 std 单文件）：Beszel 协议 JSON，驻留 PSS **约 0.7MB**、CPU 近 0（明显低于原 Glances）；0.2.0 起支持**逐卡 GPU**（NVIDIA 走 `nvidia-smi`，AMD 走 sysfs，含占用/显存/功耗/温度）；
@@ -19,7 +23,7 @@
 - **资源页**：多机 CPU/内存/磁盘/负载/温度/电池 + **网速 / GPU / 温度**；CPU/内存/磁盘各自超 90% 时数字变红。
 - **生活页**：场景/脚本一键、**一键回家/离家/全关**（本地配置）、媒体播放（**上一/播放/下一/音量−/音量+**）、待办（**可逐项勾选**）、谁在家、HA 通知、日历事件；顶部**倒计时/番茄钟**，**留言板**（只读文件）。
 - **监控页**：Tapo 等摄像头抓拍画面（`/api/camera_proxy` 解码显示），**点画面全屏放大**，多摄像头紧凑列表。
-- **屏幕体验**：夜间自动调光、空闲 3 分钟 DPMS 息屏、任意触摸唤醒；五页固定侧栏直达，页头统一显示 **HA 连接 / 最近更新时间 / 离线状态**。
+- **屏幕体验**：夜间自动调光、空闲超时息屏、任意触摸唤醒；五页固定侧栏直达，页头统一显示 **HA 连接 / 最近更新时间 / 离线状态**。
 
 ## 架构
 - UI：`ui/dashboard.slint`（信息/设备/资源/生活/监控 五页 + 固定侧栏 + 告警横幅 + 全屏摄像头）。触控开关、滑条和媒体控制区均加大点击区域；设备、生活、监控和天气无数据时显示对应空态。
@@ -30,15 +34,24 @@
   - 资源：按 hosts 行 scheme 分发——`http(s)://` 轻量 Agent solagent（GET / 即回；旧 `beszel+http://` 前缀兼容）；`beszel+ssh://host:port` beszel 官方 agent（ssh 直拉 JSON，密钥 `SOLUNE_BESZEL_KEY`）。解析统一走 Beszel `info.*` 字段（cpu/mp/dp/la/bb/dt/g/bat）；GPU 优先读 `stats.g` 逐卡明细（资源卡底部每卡一行「名称 占用 显存 功耗 温度」，最多 3 行，多余的折叠为「+N 更多」），无逐卡数据时回退 `info.g` 单值，两者都没有则不显示。
   - 资源轮询：资源页可见时每 5 秒刷新，隐藏时降到 30 秒；切回资源页立即刷新。SSH 取数默认用 ControlMaster 复用连接，并为单次探测设置硬超时。
   - 配置热加载：`refresh_token` / hosts 文件 mtime 变化即自动重读，无需重启。
-- 运行环境：`Xorg + openbox + unclutter`，systemd 服务 `solune-kiosk`。看板以 1366×768 为逻辑设计基准，启动时按 `xrandr` 当前屏幕分辨率自动设置 `WINIT_X11_SCALE_FACTOR`（如 2548×1365 约 1.777×），分辨率/旋转变化后自动按新尺寸重启；需固定缩放时设 `SOLUNE_SCALE=<倍数>`。
-- 多端设置面：`webui/` 独立跨平台设置面（从 fnOS 内嵌页抽取，支持桌面版部署）。
+- 显示后端：
+  - **X11（默认）**：借助 Slint winit/X11 后端；`Xorg + openbox + unclutter` 是可选的最小全屏会话示例。看板以 1366×768 为逻辑设计基准，启动时按 `xrandr` 当前屏幕分辨率自动设置 `WINIT_X11_SCALE_FACTOR`（如 2548×1365 约 1.777×），分辨率/旋转变化后自动按新尺寸重启；需固定缩放时设 `SOLUNE_SCALE=<倍数>`。
+  - **KMS/DRM（`--features kms`）**：直接 DRM dumb buffer + page flip 输出到显示屏，libinput（path 模式）读取输入，无需 Xorg；设置 `SOLUNE_DISPLAY_MODE=kms` 启用。支持首选屏、分辨率、旋转、背光/自动亮度、超时息屏，并通过 Unix socket 提供状态/亮度/退出等 IPC。`webui/settings_server.py` 是独立 Python 设置面，可在桌面/X11 部署单独运行调整配置；fnOS 包中与看板联动的预览/输入回灌实现见 `fnpack/`。
+- 多端设置面：`webui/` 独立跨平台设置面，支持桌面版/通用 Linux 部署（fnOS 应用包也复用同一套）。
 
-## 构建（必须在目标环境的 Docker 内编译，避免 glibc 版本不兼容）
+## 构建
+
+### 默认（X11）构建
 ```bash
-# 容器 rust:bookworm；cargo 走 sparse + 镜像源 cargo-config.toml
-docker run --rm -v "$PWD":/src -w /src rust:bookworm cargo build --release
+cargo build --release
 # 产物：target/release/solune
 ```
+
+目标发行版的 glibc 较旧时，建议在目标系统或匹配的容器内编译，避免 `GLIBC_x.yz not found`：
+```bash
+docker run --rm -v "$PWD":/src -w /src rust:bookworm cargo build --release
+```
+
 > 本地直编（非 Docker）时，若 `~/.cargo` 只读或 index 太慢，可把 `CARGO_HOME` 指到工作区内并配镜像源：
 > ```bash
 > export CARGO_HOME="$PWD/.cargo-home"
@@ -51,24 +64,46 @@ docker run --rm -v "$PWD":/src -w /src rust:bookworm cargo build --release
 > EOF
 > cargo build --release
 > ```
-> 本地 glibc 版本需 ≥ 目标机；正式部署仍以目标机 Docker 编译为准。
+> 本机 glibc 版本需 ≥ 目标机；正式部署以目标发行版环境编译为准。
 
-## 部署
+### KMS/DRM 直出构建（`--features kms`）
+
+需要 libinput 1.21+ 开发包（crate 特性 `libinput_1_21`）、libdrm 与 pkg-config。Debian/Ubuntu 示例：
+```bash
+sudo apt-get install -y libinput-dev libudev-dev libxkbcommon-dev pkg-config libdrm-dev
+cargo build --release --features kms
+```
+
+> fnOS 应用包所需的兼容二进制及其打包流程单独见 [fnpack/README.md](fnpack/README.md)。
+
+## 部署（X11 示例）
 ```bash
 install -m755 target/release/solune /opt/kiosk/solune
 # /opt/kiosk/xinitrc 末尾：exec /opt/kiosk/solune
 systemctl restart solune-kiosk
 ```
 
+## 部署（KMS/DRM 直出）
+- 运行用户需能读 `/dev/dri/card*`（通常在 `video` 组）和 `/dev/input/event*`（通常在 `input` 组），系统需安装 libinput 运行时库（按发行版对应的 libinput 包安装）。
+- 需使用 `--features kms` 构建的二进制，并设置 `SOLUNE_DISPLAY_MODE=kms`；其余配置/令牌路径用 `SOLUNE_CONFIG_FILE`、`SOLUNE_TOKEN_FILE` 等环境变量指定。目标显示屏不能被 Xorg/其他显示服务占用（DRM master 需空闲）。
+- 示例：
+```bash
+SOLUNE_DISPLAY_MODE=kms \
+SOLUNE_CONFIG_FILE="$HOME/.config/solune.json" \
+SOLUNE_TOKEN_FILE="$HOME/.config/ha_refresh_token" \
+./target/release/solune
+```
+
 ## 运行期配置
+> 以下以 X11 示例部署为例；路径均可用环境变量覆盖，KMS 直出部署同样适用。
 - `/opt/kiosk/xinitrc`：X 会话启动脚本（scale=1、DPMS、openbox、unclutter、exec solune）。
 - `/opt/kiosk/nightdim.sh` + `kiosk-nightdim.timer`：夜间按点调背光（日间基线记录在 `/opt/kiosk/backlight_day`）。
 - `/opt/kiosk/ha_refresh_token`：HA 长期刷新令牌（root 600）。
 - `/etc/systemd/system/solune-kiosk.service`：开机全屏自启（Xorg on tty1）。
 - 用户配置（均可用环境变量覆盖，见下）：
   - `~/.config/kiosk_hosts`：资源监控主机，每行 `名称|地址`，地址两种写法：
-    `http://IP:61210`（轻量 Agent solagent）、`beszel+ssh://IP:45676`（Beszel 官方 agent，需在 fnOS 放私钥 `$VAR/beszel_agent_key`）。
-    **fnOS 设置页「资源监控主机」区可直接增删改并选类型、做连通性测试**，保存后按 mtime 热加载，1–5 秒内生效，无需重启。
+    `http://IP:61210`（轻量 Agent solagent）、`beszel+ssh://IP:45676`（Beszel 官方 agent，私钥默认 `~/.config/beszel_agent_key`，可用 `SOLUNE_BESZEL_KEY` 指定）。
+    **设置页「资源监控主机」区可直接增删改并选类型、做连通性测试**，保存后按 mtime 热加载，1–5 秒内生效，无需重启。
   - `~/.config/kiosk_favorites`：设备置顶，每行一个 `entity_id`。
   - `~/.config/kiosk_hidden`：设备页隐藏清单，每行一个 `entity_id`（`#` 注释）；另：`unavailable`/`unknown` 的实体默认不进设备页。
   - `~/.config/kiosk_quickacts`：生活页一键按钮，每行 `名称|domain|service|entity`，如 `回家|scene|turn_on|scene.home`。
@@ -81,7 +116,7 @@ systemctl restart solune-kiosk
 ## 说明
 - 设备/摄像头/媒体/日历等页面内容，取决于 HA 中已接入的实体；实体出现即自动显示。
 - 房间分组走 HA `/api/template` 的 `area_name()`（需 HA 2024+），不支持时全部归入「其他」。
-- fnOS 应用工程与打包流程在 `fnpack/` 目录维护。
+- fnOS 应用工程与打包流程独立在 `fnpack/` 目录维护，见 [fnpack/README.md](fnpack/README.md)；通用 Linux 发行版不依赖该目录。
 
 ## 许可证
 
