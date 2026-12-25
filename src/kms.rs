@@ -1,6 +1,6 @@
-//! KMS/DRM + libinput 平台后端（仅 `feature = "kms"` 的 fnOS 包构建启用）。
+//! KMS/DRM + libinput 平台后端（`feature = "kms"` 启用）。
 //!
-//! - 非 root：直接通过 DRM dumb buffer + page flip 输出到内置屏，无需 Xorg/openbox/root。
+//! - 非 root：直接通过 DRM dumb buffer + page flip 输出到显示屏，无需 Xorg/openbox/root。
 //! - libinput（path 模式，不依赖 udev/libseat）读取触摸屏、触摸板、鼠标。
 //! - 为 Python 设置页/镜像提供 Unix socket IPC：
 //!   `input down|move|up|tap|wheel X Y [S]` / `frame` / `brightness N` /

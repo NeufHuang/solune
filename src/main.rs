@@ -106,7 +106,7 @@ fn clean_ha_url(raw: &str) -> String {
     }
 }
 
-// ---------------- 运行期配置（fnOS 设置页写入，mtime 热读） ----------------
+// ---------------- 运行期配置（设置页写入，mtime 热读） ----------------
 #[derive(Clone, serde::Deserialize)]
 #[serde(default)]
 struct PagesCfg {
@@ -484,8 +484,8 @@ fn photos_needed(page: i32, c: &SoluneCfg) -> bool {
     (page == 5 && c.pages.photos) || (page == 0 && c.pages.info && c.info_panel == "album")
 }
 
-/// fnOS 包运行时，相册目录必须位于已授权目录内（`TRIM_DATA_ACCESSIBLE_PATHS` 等）。
-/// 主线桌面没有这些环境变量，保持原有行为。
+/// fnOS 包运行时（检测到 `TRIM_*` 环境变量），相册目录必须位于已授权目录内。
+/// 其它运行环境没有这些环境变量，保持原有行为。
 fn photo_dir_allowed(dir: &str) -> bool {
     let fnos = std::env::var("TRIM_PKGVAR").is_ok()
         || std::env::var("TRIM_APPDEST").is_ok()
@@ -2237,7 +2237,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     update_clock(&ui);
 
-    // 运行期配置（fnOS 设置页）：mtime 热读 + 自动轮播（触摸重置计时）
+    // 运行期配置（设置页）：mtime 热读 + 自动轮播（触摸重置计时）
     let cfg_arc: Arc<Mutex<SoluneCfg>> = Arc::new(Mutex::new(load_cfg(&config_file())));
     let initial_cfg = cfg_arc.lock().unwrap().clone();
     apply_cfg(&ui, &initial_cfg);
